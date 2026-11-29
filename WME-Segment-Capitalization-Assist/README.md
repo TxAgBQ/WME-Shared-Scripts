@@ -9,10 +9,8 @@ WME now autocapitalizes street names so only the first letter is a capital. That
 
 ## Install
 
-1. Install [Tampermonkey](https://www.tampermonkey.net/).
-2. Open the [script file](WME-Segment-Capitalization-Assist.user.js) and click **Raw**. Tampermonkey will offer to install it.
-3. Tampermonkey checks for updates on its own.
+Install it from [Greasy Fork](https://greasyfork.org/en/scripts/608146-wme-segment-capitalization-assist) with Tampermonkey. Tampermonkey updates it automatically.
 
 ## Feedback
 
-Open an [issue](https://github.com/TxAgBQ/WME-Shared-Scripts/issues) and say what you typed and what WME did.
+Use the [Feedback tab on Greasy Fork](https://greasyfork.org/en/scripts/608146-wme-segment-capitalization-assist/feedback) and say what you typed and what WME did.

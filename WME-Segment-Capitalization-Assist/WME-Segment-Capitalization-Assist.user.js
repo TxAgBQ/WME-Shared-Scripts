@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         WME Segment Capitalization Assist
-// @namespace    https://github.com/TxAgBQ/WME-Shared-Scripts
-// @version      2026.11.29.05
+// @namespace    https://greasyfork.org/users/820296-txagbq
+// @version      2026.11.29.06
 // @description  Stops WME's street name autocapitalize from changing FM-123 into Fm-123 (also US, SH, CR, etc). Keeps primary and alternate street names exactly as typed.
 // @author       TxAgBQ
 // @license      MIT
-// @homepageURL  https://github.com/TxAgBQ/WME-Shared-Scripts/tree/main/WME-Segment-Capitalization-Assist
-// @supportURL   https://github.com/TxAgBQ/WME-Shared-Scripts/issues
+// @homepageURL  https://greasyfork.org/en/scripts/608146-wme-segment-capitalization-assist
+// @supportURL   https://greasyfork.org/en/scripts/608146-wme-segment-capitalization-assist/feedback
 // @match        https://www.waze.com/editor*
 // @match        https://www.waze.com/*/editor*
 // @match        https://beta.waze.com/editor*
@@ -15,8 +15,8 @@
 // @exclude      https://beta.waze.com/user/editor*
 // @grant        none
 // @run-at       document-end
-// @updateURL    https://raw.githubusercontent.com/TxAgBQ/WME-Shared-Scripts/main/WME-Segment-Capitalization-Assist/WME-Segment-Capitalization-Assist.user.js
-// @downloadURL  https://raw.githubusercontent.com/TxAgBQ/WME-Shared-Scripts/main/WME-Segment-Capitalization-Assist/WME-Segment-Capitalization-Assist.user.js
+// @updateURL    https://update.greasyfork.org/scripts/608146/WME%20Segment%20Capitalization%20Assist.meta.js
+// @downloadURL  https://update.greasyfork.org/scripts/608146/WME%20Segment%20Capitalization%20Assist.user.js
 // ==/UserScript==
 
 (function () {
