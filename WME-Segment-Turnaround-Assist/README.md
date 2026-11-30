@@ -1,6 +1,6 @@
 # WME Segment Turnaround Assist
 
-A Waze Map Editor userscript that finds "Turnaround" segments and makes them match the frontage road they belong to: road type, lock level and (when the frontage road shares one) the +1 routing type.
+A Waze Map Editor userscript that finds "Turnaround" segments and makes them match the frontage road they belong to: road type, lock level and the +1 routing type.
 
 It never saves for you. You review a checklist, apply the rows you want, then save in WME yourself.
 
@@ -16,7 +16,7 @@ A turnaround needs fixing when any of these differ from what it should be:
 | --- | --- |
 | Road type | Only changed when a **left | left** is possible (see below). Copied from the frontage road. Only Ramp, Minor Highway and Major Highway count. If the two ends differ, the lowest type wins (Ramp, then Minor Hwy, then Major Hwy). A ramp that branches off the frontage road does not decide the type when a Minor or Major Highway (named or unnamed) is also at that end. |
 | Lock | Raised to L5, or to your own maximum rank if that is lower. It never lowers a lock. |
-| Routing (+1) | Copied only when every named frontage segment shares the same routing type. |
+| Routing (+1) | A turnaround that becomes a Minor Highway gets +1 to Major Highway only when the Minor Highway segments feeding it all have +1 **and** the first left of its left | left turns onto a Major Highway. Otherwise it should have no +1, and an existing +1 is offered for removal as a normal fix (the SDK cannot clear it, so routing is set equal to the road's own type). Other turnaround types copy the frontage's +1 when every named frontage segment shares the same one. |
 | Speed limit | If every inbound segment and every outbound segment of a one-way turnaround has the same speed limit (in the direction of travel), the turnaround gets that exact limit. If they differ, or any has none, it is left alone. |
 | Turn onto the turnaround | The turn from the frontage road into the first turnaround segment should be enabled and have its Voice prompt set to **U-turn**. The script sets it for you (see below). |
 
@@ -84,6 +84,8 @@ Edit those to match your area's conventions. The type names and ranking are in t
 
 ## Changelog
 
+- 2026.11.30.08: +1 routing follows the frontage +1 and the next-left rule above; removing a +1 is offered as a normal fix.
+- 2026.11.30.07: Sends events other scripts can listen for after a scan and after Apply, and can be asked to keep the list open (used by companion scripts; nothing changes for you).
 - 2026.11.30.06: Icon colours: red (pulsing) when something is known to be wrong, amber when something needs a look. The number adds both.
 - 2026.11.30.05: A one-way segment that carries on from the end of a turnaround through a plain node joins the turnaround, so it is changed or reverted with it. The icon counts tick-to-apply rows, and "left alone" rows no longer count or turn it red.
 - 2026.11.30.04: A turnaround with no immediate left | left that is already upgraded gets a tick-to-apply row to put it back to Street at L1 (skipped by **All**).

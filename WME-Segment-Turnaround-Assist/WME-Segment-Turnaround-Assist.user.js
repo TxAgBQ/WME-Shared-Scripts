@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.11.30.06
+// @version      2026.11.30.08
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -137,7 +137,9 @@
         buildUi();
         try { await setupHoverLayer(); } catch (e) { console.warn(LOG, 'hover layer failed', e); }
         registerEvents();
+        listenForCompanions();
         scheduleScan(300);
+        emit('ready', { version: VERSION });
         console.log(LOG, SCRIPT_NAME + ' v' + VERSION + ' loaded');
     }
 
@@ -183,6 +185,22 @@
         if (hoverRow) { hoverRow = null; try { sdk.Map.removeAllFeaturesFromLayer({ layerName: HOVER_LAYER }); } catch (e) { /* ignore */ } }
     }
 
+    // ---------- hooks for companion scripts (none of this changes anything by itself) ----------
+    // Plain DOM events on document, details as JSON text, so a companion running in Tampermonkey's sandbox can use them.
+    //   out: wsta:scanned  {groups:[{ids,status,info,revert}]}   after every scan of the view
+    //        wsta:applied  {groups:[[ids],...]}                  after Apply changed turnarounds (not saved yet)
+    //   in:  wsta:scan-now, wsta:open-panel, wsta:hold-open {on:true|false} (keeps the list open after Apply)
+    let holdOpen = false;
+    function emit(name, detail) {
+        try { document.dispatchEvent(new CustomEvent('wsta:' + name, { detail: JSON.stringify(detail) })); } catch (e) { /* ignore */ }
+    }
+    function listenForCompanions() {
+        const read = (e) => { try { return JSON.parse(e.detail); } catch (x) { return {}; } };
+        document.addEventListener('wsta:scan-now', () => scheduleScan(0));
+        document.addEventListener('wsta:open-panel', () => { if (ui.panel) ui.panel.classList.add('wsta-open'); });
+        document.addEventListener('wsta:hold-open', (e) => { holdOpen = !!read(e).on; });
+    }
+
     function registerEvents() {
         const names = [
             'wme-map-move-end',
@@ -213,6 +231,7 @@
         try {
             results = await scan();
             render();
+            emit('scanned', { groups: results.map((r) => ({ ids: r.ids, status: r.status, info: !!r.info, revert: !!r.revert })) });
         } catch (e) {
             console.error(LOG, 'scan failed', e);
         } finally {
@@ -388,7 +407,7 @@
         const frontier = [];
         for (const id of feederIds) {
             const f = await get(id);
-            if (f && f.geometry) frontier.push({ seg: f, dist: 0, cum: 0, depth: 0, firstLeft: null });
+            if (f && f.geometry) frontier.push({ seg: f, dist: 0, cum: 0, depth: 0, firstLeft: null, firstLeftId: null });
         }
         let visits = 0;
         while (frontier.length && visits < L.maxVisits) {
@@ -407,11 +426,12 @@
                 // first left to the last left is the cross street between them; it only grows, so too long = drop it.
                 const isLeft = turn <= L.leftMin;
                 const firstLeft = cur.firstLeft === null && isLeft ? cur.dist : cur.firstLeft;
+                const firstLeftId = cur.firstLeftId === null && isLeft ? next.id : cur.firstLeftId; // the segment the first left turns onto
                 const span = isLeft ? cur.dist - firstLeft : (cur.lastSpan || 0);
                 if (span > L.maxCross) continue;
                 // The segment the turnaround exits onto is where the routes meet again, so its own length does not count.
                 if (exitIds.has(next.id)) {
-                    if (cum >= L.minTotal && cum <= L.maxTotal) return true;
+                    if (cum >= L.minTotal && cum <= L.maxTotal) return { firstLeftId };
                     continue;
                 }
                 const dist = cur.dist + segLength(next);
@@ -419,7 +439,7 @@
                 const key = next.id + '|' + Math.round(cum / 20) + '|' + Math.round(span / 50);
                 if (seen.has(key)) continue;
                 seen.add(key);
-                frontier.push({ seg: next, dist, cum, depth: cur.depth + 1, firstLeft, lastSpan: span });
+                frontier.push({ seg: next, dist, cum, depth: cur.depth + 1, firstLeft, firstLeftId, lastSpan: span });
             }
         }
         return false;
@@ -577,17 +597,40 @@
         // Lock goal: L5, or this editor's own maximum if lower.
         const lockGoal = Math.min(CFG.targetLockRank, userRank);
 
-        // +1 routing is copied only when every named frontage segment has the same one.
-        const routes = new Set(usable.map((n) => n.routingRoadType));
-        const targetRoute = routes.size === 1 ? [...routes][0] : null;
-        const copyRoute = targetRoute !== null && targetRoute !== undefined && targetRoute !== targetType;
+        // +1 routing. For a turnaround that becomes a Minor Highway (frontage road): it gets +1 to Major Highway only when the
+        // Minor Highway segments that feed it have +1 AND the first left of the left | left (which can be several turns later)
+        // turns onto a Major Highway. Otherwise it should have no +1. The SDK cannot clear a +1 (null is refused), so "no +1"
+        // means routing equal to the road's own type. Other turnaround types keep the old rule (copy the frontage's +1 when
+        // every named frontage segment has the same one).
+        const MAJOR = 6;
+        let targetRoute = null;
+        let copyRoute = false;
+        if (leftLeft && targetType === 7) {
+            const feeders = [];
+            for (const fid of feederSet) { const f = await sdk.DataModel.Segments.getById({ segmentId: fid }); if (f) feeders.push(f); }
+            const minorFeeders = feeders.filter((f) => f.roadType === 7);
+            const feedersPlusOne = minorFeeders.length > 0 && minorFeeders.every((f) => f.routingRoadType === MAJOR);
+            const leftSeg = leftLeft.firstLeftId ? await sdk.DataModel.Segments.getById({ segmentId: leftLeft.firstLeftId }) : null;
+            const leftMajor = !!leftSeg && leftSeg.roadType === MAJOR;
+            const wantPlusOne = feedersPlusOne && leftMajor;
+            targetRoute = wantPlusOne ? MAJOR : targetType;
+            copyRoute = true;
+        } else {
+            const routes = new Set(usable.map((n) => n.routingRoadType));
+            targetRoute = routes.size === 1 ? [...routes][0] : null;
+            copyRoute = targetRoute !== null && targetRoute !== undefined && targetRoute !== targetType;
+        }
 
         for (const seg of members) {
             if (!leftLeft) break; // no left | left: type, lock and routing are left alone
             const changes = {};
             if (seg.roadType !== targetType) changes.roadType = targetType;
             if (seg.lockRank < lockGoal) changes.lockRank = lockGoal;
-            if (copyRoute && seg.routingRoadType !== targetRoute) changes.routingRoadType = targetRoute;
+            if (copyRoute) {
+                // "no +1" is satisfied by nothing set or by routing equal to the road's own (new) type
+                const have = seg.routingRoadType === null || seg.routingRoadType === undefined ? targetType : seg.routingRoadType;
+                if (have !== targetRoute) changes.routingRoadType = targetRoute;
+            }
             if (Object.keys(changes).length) res.perSegment.push({ id: seg.id, changes });
         }
 
@@ -703,7 +746,7 @@
         if (res.perSegment.some((p) => p.changes.lockRank !== undefined)) {
             parts.push('Lock: L' + (lockGoal + 1) + (lockGoal < CFG.targetLockRank ? ' (your max)' : ''));
         }
-        if (res.perSegment.some((p) => p.changes.routingRoadType !== undefined)) parts.push('Routing: ' + typeName(targetRoute));
+        if (res.perSegment.some((p) => p.changes.routingRoadType !== undefined)) parts.push(targetRoute === targetType ? 'Routing: remove +1' : 'Routing: +1 to ' + typeName(targetRoute));
         if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) parts.push('Speed limit: ' + Math.round(res.speedLimit / 1.609344) + ' mph');
         for (const f of turnFixes) parts.push(f.label);
         if (!leftLeft) parts.push('no left | left, type not changed');
@@ -846,10 +889,11 @@
         let segs = 0;
         let turns = 0;
         const problems = [];
+        const appliedGroups = [];
         for (const row of rows) {
             try {
                 const r = await applyGroup(row.ids, forced.has(row.key));
-                if (r.done) { done += 1; segs += r.segments; turns += r.turns || 0; } else problems.push(row.key + ': ' + r.note);
+                if (r.done) { done += 1; segs += r.segments; turns += r.turns || 0; appliedGroups.push(row.ids); } else problems.push(row.key + ': ' + r.note);
             } catch (e) {
                 problems.push(row.key + ': ' + (e && e.message ? e.message : e));
             }
@@ -860,7 +904,8 @@
             await sdk.Map.setMapCenter({ lonLat: view.center });
         } catch (e) { console.warn(LOG, 'could not restore the view', e); }
         try { await sdk.Editing.clearSelection(); } catch (e) { console.warn(LOG, 'could not clear the selection', e); } // setting turns selects segments
-        closePanel(); // the list goes away once the changes are applied
+        if (!holdOpen) closePanel(); // the list goes away once the changes are applied (a companion can ask to keep it open)
+        if (appliedGroups.length) emit('applied', { groups: appliedGroups });
         let msg = 'Applied ' + done + ' of ' + rows.length + ' turnaround(s), ' + segs + ' segment(s)' + (turns ? ' and ' + turns + ' turn(s)' : '') + ' changed. Not saved yet: save in WME.';
         if (problems.length) {
             msg += ' Problems: ' + problems.join('; ');
