@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.11.29.01
+// @version      2026.11.30.06
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -69,8 +69,13 @@
         turnMinZoom: 17,                // turn arrows (needed to set a turn instruction) only exist from this zoom
         noneOpCode: 'NONE',             // instruction wanted on the turn leaving the turnaround
         maxQuietAngle: 45.5,            // degrees: a turn sharper than this gets a spoken instruction when left on "Waze selected"
-        leftLeft: { maxMeters: 800, maxDepth: 10, maxVisits: 5000, minTotal: -245, maxTotal: -115 }, // left | left alternative search
+        // left | left alternative search. maxCross: the road driven between the first left and the last left must be
+        // this short (a cross street over or under the highway), otherwise it is a trip round the block, not an
+        // "immediate" left | left. leftMin: a turn this far left or more counts as one of the lefts.
+        leftLeft: { maxMeters: 800, maxDepth: 10, maxVisits: 5000, minTotal: -245, maxTotal: -115, maxCross: 300, leftMin: -15 },
                    // instruction the turn into a turnaround should carry
+        tailMaxSegments: 2,             // up to this many plain-node continuation segments are added to each chain
+        tailMaxMeters: 300,             // and only if each one is this short or shorter
         rampType: 4,
         streetType: 1,                  // street to street turnarounds are fine as they are
         primaryStreetType: 2,           // Primary Street to Primary Street turnarounds are matched to Primary Street (L5)
@@ -274,6 +279,32 @@
                 }
             }
         }
+        // A Turnaround can end at a plain node (nothing else attached) and carry on as a segment that has the
+        // road's own name, one-way the same way, up to the next junction. That piece is part of the turnaround too
+        // (it is what the user would otherwise have to fix by hand), so it joins the chain.
+        for (let pass = 0; pass < CFG.tailMaxSegments; pass++) {
+            const touch = new Map();
+            for (const m of members) for (const k of ['fromNodeId', 'toNodeId']) touch.set(m[k], (touch.get(m[k]) || 0) + 1);
+            let added = false;
+            for (const [nodeId, count] of touch) {
+                if (count !== 1) continue;
+                const node = await sdk.DataModel.Nodes.getById({ nodeId });
+                const near = (node && node.connectedSegmentIds) || [];
+                if (near.length !== 2) continue; // a junction: the turnaround ends here
+                const mem = members.find((m) => m.fromNodeId === nodeId || m.toNodeId === nodeId);
+                const other = await sdk.DataModel.Segments.getById({ segmentId: near.find((i) => i !== mem.id) });
+                if (!other || !other.geometry || seen.has(other.id)) continue;
+                if (mem.isAtoB === mem.isBtoA || other.isAtoB === other.isBtoA) continue; // both must be one-way
+                if (segLength(other) > CFG.tailMaxMeters) continue;
+                const memFlowsIn = (mem.isAtoB && mem.toNodeId === nodeId) || (mem.isBtoA && mem.fromNodeId === nodeId);
+                const otherLeaves = (other.isAtoB && other.fromNodeId === nodeId) || (other.isBtoA && other.toNodeId === nodeId);
+                if (memFlowsIn !== otherLeaves) continue; // traffic has to carry straight on through the node
+                seen.add(other.id);
+                members.push(other);
+                added = true;
+            }
+            if (!added) break;
+        }
         members.sort((a, b) => a.id - b.id);
         return members;
     }
@@ -357,7 +388,7 @@
         const frontier = [];
         for (const id of feederIds) {
             const f = await get(id);
-            if (f && f.geometry) frontier.push({ seg: f, dist: 0, cum: 0, depth: 0 });
+            if (f && f.geometry) frontier.push({ seg: f, dist: 0, cum: 0, depth: 0, firstLeft: null });
         }
         let visits = 0;
         while (frontier.length && visits < L.maxVisits) {
@@ -372,6 +403,12 @@
                 const turn = signedTurn(cur.seg, next);
                 if (turn === null) continue;
                 const cum = cur.cum + turn;
+                // Where along the route this turn happens (end of the segment we are leaving). The distance from the
+                // first left to the last left is the cross street between them; it only grows, so too long = drop it.
+                const isLeft = turn <= L.leftMin;
+                const firstLeft = cur.firstLeft === null && isLeft ? cur.dist : cur.firstLeft;
+                const span = isLeft ? cur.dist - firstLeft : (cur.lastSpan || 0);
+                if (span > L.maxCross) continue;
                 // The segment the turnaround exits onto is where the routes meet again, so its own length does not count.
                 if (exitIds.has(next.id)) {
                     if (cum >= L.minTotal && cum <= L.maxTotal) return true;
@@ -379,10 +416,10 @@
                 }
                 const dist = cur.dist + segLength(next);
                 if (dist > L.maxMeters) continue;
-                const key = next.id + '|' + Math.round(cum / 20);
+                const key = next.id + '|' + Math.round(cum / 20) + '|' + Math.round(span / 50);
                 if (seen.has(key)) continue;
                 seen.add(key);
-                frontier.push({ seg: next, dist, cum, depth: cur.depth + 1 });
+                frontier.push({ seg: next, dist, cum, depth: cur.depth + 1, firstLeft, lastSpan: span });
             }
         }
         return false;
@@ -498,6 +535,43 @@
         const leftLeft = feederSet.size && exitSet.size ? await findLeftLeft(feederSet, exitSet, idSet) : false;
         if (leftLeft && types.size > 1) {
             return review(res, 'Mixed road types at the ends (' + [...types].map(typeName).join(' / ') + ') and a left | left follows. Check by hand.');
+        }
+        // The search ran and found no immediate left | left: leadership says these turnarounds are not to be touched,
+        // so nothing at all is changed (not even the U-turn prompt). The row is only listed so it is not a surprise.
+        if (feederSet.size && exitSet.size && !leftLeft) {
+            const base = 'No immediate left | left after this turnaround (the two lefts would be more than ' + CFG.leftLeft.maxCross + ' m apart, or there is none)';
+            // If it was already upgraded (Primary Street/Ramp/Minor/Major type, or locked above L1), offer to put it back
+            // to Street at L1. That is only ever done when the user ticks the row's box (an override row).
+            const upgradedTypes = [...CFG.typeOrder, CFG.primaryStreetType];
+            const revert = [];
+            for (const seg of members) {
+                const changes = {};
+                if (upgradedTypes.includes(seg.roadType)) changes.roadType = CFG.streetType;
+                if (seg.lockRank > 0) changes.lockRank = 0;
+                if (Object.keys(changes).length) revert.push({ id: seg.id, changes });
+            }
+            if (!revert.length) {
+                res.info = true; // nothing to do and nothing wrong: listed, but it does not count or turn the icon red
+                return review(res, base + '.');
+            }
+            const nowTypes = [...new Set(members.map((m) => typeName(m.roadType)))].join(' / ');
+            const nowLock = 'L' + (Math.max(...members.map((m) => m.lockRank || 0)) + 1);
+            if (!force) {
+                res.status = 'review';
+                res.overridable = true;
+                res.revert = true;
+                res.note = base + ', but it is already upgraded (' + nowTypes + ', ' + nowLock + '). Check the box to put it back to Street, L1.';
+                return res;
+            }
+            for (const p of revert) {
+                if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: p.id }))) return review(res, 'You cannot edit segment ' + p.id + ' (revert to Street, L1 needed).');
+            }
+            res.perSegment = revert;
+            res.turnFixes = [];
+            res.revert = true;
+            res.summary = (ids.length > 1 ? ids.length + ' segments · ' : '') + 'Revert: Street · Lock: L1 (no immediate left | left)';
+            res.status = 'fix';
+            return res;
         }
 
         // Lock goal: L5, or this editor's own maximum if lower.
@@ -616,7 +690,7 @@
 
         if (!res.perSegment.length && !turnFixes.length) {
             const turnIssues = [];
-            if (!leftLeft) turnIssues.push('No left | left after this turnaround, so type, lock, routing and speed limit are left as is.');
+            if (!leftLeft) turnIssues.push('No immediate left | left after this turnaround (the two lefts would be more than ' + CFG.leftLeft.maxCross + ' m apart, or there is none), so type, lock, routing and speed limit are left as is.');
             if (turnBlocked) turnIssues.push('The turn onto the turnaround is not enabled.');
             if (turnAmbiguous) turnIssues.push('Several turns lead onto the turnaround and none is set to U-turn (set the right one by hand).');
             if (turnIssues.length) return review(res, turnIssues.join(' '));
@@ -817,8 +891,8 @@
     .wsta-grip:active{cursor:grabbing}
     .wsta-status{position:relative;width:34px;height:34px;padding:0;border-radius:50%;border:2px solid #c4c8cc;
       background:#fff;color:#6b7280;display:flex;align-items:center;justify-content:center;cursor:pointer}
-    .wsta-status.amber{border-color:#f29900;color:#c77700;animation:wsta-pulse 1.6s ease-out infinite}
-    .wsta-status.red{border-color:#d93025;color:#d93025}
+    .wsta-status.red{border-color:#d93025;color:#d93025;animation:wsta-pulse 1.6s ease-out infinite}
+    .wsta-status.amber{border-color:#f29900;color:#c77700}
     .wsta-badge{position:absolute;top:-6px;right:-6px;min-width:16px;height:16px;padding:0 3px;border-radius:8px;
       box-sizing:border-box;background:#d93025;color:#fff;font-size:10px;font-weight:700;line-height:16px;
       text-align:center;display:none}
@@ -841,7 +915,7 @@
     .wsta-row.wsta-active{background:#e8f0fe;box-shadow:inset 3px 0 0 #1a73e8}
     .wsta-row a{color:#0b66c3;cursor:pointer;text-decoration:underline;white-space:nowrap}
     .wsta-note{color:#8a5b00}
-    .wsta-review .wsta-note{color:#a61b13}
+    .wsta-review .wsta-note{color:#8a5300}
     .wsta-actions{display:flex;gap:6px;margin-top:8px}
     .wsta-actions button{border:1px solid #dadce0;background:#f4f6f8;border-radius:4px;padding:3px 8px;cursor:pointer}
     .wsta-actions .wsta-primary{margin-left:auto;background:#1a73e8;border-color:#1a73e8;color:#fff;font-weight:600}
@@ -852,7 +926,7 @@
     .wsta-actions button:not(:disabled):hover{box-shadow:0 1px 4px rgba(0,0,0,.3)}
     .wsta-status:active,.wsta-fab:active,.wsta-min:active,.wsta-actions button:not(:disabled):active{
       box-shadow:inset 0 2px 5px rgba(0,0,0,.45)!important;transform:translateY(1px);animation:none}
-    @keyframes wsta-pulse{0%{box-shadow:0 0 0 0 rgba(242,153,0,.5)}70%,100%{box-shadow:0 0 0 7px rgba(242,153,0,0)}}
+    @keyframes wsta-pulse{0%{box-shadow:0 0 0 0 rgba(217,48,37,.5)}70%,100%{box-shadow:0 0 0 7px rgba(217,48,37,0)}}
     `;
 
     function el(tag, className, text) {
@@ -929,7 +1003,7 @@
         ui.minBtn.addEventListener('click', () => setMinimized(true));
         ui.allBtn.addEventListener('click', () => {
             excluded.clear(); persistExcluded();
-            results.filter((r) => r.overridable).forEach((r) => forced.add(r.key));
+            results.filter((r) => r.overridable && !r.revert).forEach((r) => forced.add(r.key)); // reverts are only ever ticked one by one
             render();
         });
         ui.noneBtn.addEventListener('click', () => {
@@ -1023,10 +1097,10 @@
     function renderTitles() {
         if (!ui.bar) return;
         const fix = results.filter((r) => r.status === 'fix').length;
-        const rev = results.filter((r) => r.status === 'review').length;
+        const rev = results.filter((r) => r.status === 'review' && !r.info).length;
         let base;
-        if (fix) base = fix + ' turnaround segment(s) need changing. Click to review.';
-        else if (rev) base = 'Turnaround segments need review. Click to open.';
+        if (fix) base = fix + ' turnaround(s) need fixing' + (rev ? ' and ' + rev + ' to check' : '') + '. Click to review.';
+        else if (rev) base = rev + ' turnaround(s) to check. Click to open.';
         else base = 'No turnaround segments need changing in view.';
         const text = (note.text && Date.now() < note.until) ? note.text + ' | ' + base : base;
         ui.status.title = text;
@@ -1039,18 +1113,24 @@
         const rev = results.filter((r) => r.status === 'review');
         const ok = results.filter((r) => r.status === 'ok');
 
-        const badgeText = fix.length ? String(fix.length) : (rev.length ? '!' : '');
+        // Icon: red = something is known to be wrong, fix it (fix rows). Amber = worth a look (tick-to-apply and hand-check rows).
+        // The number is both added up. Rows that are just "left alone" are listed but never count or colour the icon.
+        const infoRows = rev.filter((r) => r.info);
+        const check = rev.length - infoRows.length;
+        const total = fix.length + check;
+        const badgeText = total ? String(total) : '';
         for (const b of [ui.badge, ui.fabBadge]) {
             b.textContent = badgeText;
             b.classList.toggle('wsta-on', badgeText !== '');
         }
         for (const b of [ui.status, ui.fab]) {
-            b.classList.toggle('amber', fix.length > 0);
-            b.classList.toggle('red', fix.length === 0 && rev.length > 0);
+            b.classList.toggle('red', fix.length > 0);                   // known wrong, fix it
+            b.classList.toggle('amber', fix.length === 0 && check > 0);  // worth a look
         }
         renderTitles();
 
-        ui.summary.textContent = fix.length + ' to fix · ' + rev.length + ' need review · ' + ok.length + ' already match';
+        ui.summary.textContent = fix.length + ' to fix · ' + (rev.length - infoRows.length) + ' need review · ' +
+            (infoRows.length ? infoRows.length + ' left alone · ' : '') + ok.length + ' already match';
 
         hoverStop(); // the rows are rebuilt, so a mouseleave would never arrive
         ui.list.textContent = '';
@@ -1082,7 +1162,7 @@
                 row.classList.add('wsta-active');
                 showOnMap(r.ids);
             });
-            const text = el('span', 'wsta-note', r.status === 'fix' ? r.summary : 'Review: ' + r.note);
+            const text = el('span', 'wsta-note', r.status === 'fix' ? r.summary : (r.info ? 'Left alone: ' : 'Review: ') + r.note);
             row.append(box, link, text);
             row.addEventListener('mouseenter', () => hoverStart(r));
             row.addEventListener('mouseleave', hoverStop);

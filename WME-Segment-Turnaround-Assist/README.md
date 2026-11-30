@@ -6,7 +6,7 @@ It never saves for you. You review a checklist, apply the rows you want, then sa
 
 ## What it checks
 
-The script looks at segments in the part of the map you can see whose primary street is named **Turnaround**, in any state. Several Turnaround segments in a row are treated as one turnaround (one row, one checkbox).
+The script looks at segments in the part of the map you can see whose primary street is named **Turnaround**, in any state. Several Turnaround segments in a row are treated as one turnaround (one row, one checkbox). A short one-way segment (300 m or less) that carries straight on from the end of a turnaround through a plain node, with nothing else attached, and has the road's own name is treated as part of the turnaround too, up to the next junction.
 
 For each turnaround it looks at the two outer ends and finds the **named** segments there. That is the frontage road, and its names may differ at each end (for example I-10 W Frontage Rd and I-10 E Frontage Rd). Unnamed segments at an end are treated as at-grade connectors and ignored.
 
@@ -24,11 +24,12 @@ Turnarounds that connect street to street are left alone. A turnaround with a Pr
 
 ### Left | left check
 
-A turnaround should match the frontage road's type only when Waze could otherwise route a left turn followed by a left turn back to where the turnaround ends. The script follows legal turns from the segment feeding the turnaround (never through the turnaround) and looks for a route back onto the segment it exits onto, within 800 m and 10 segments, whose turns add up to about a 180 degree left (anything from 115 to 245 degrees counts, so gentle at-grade connectors are included).
+A turnaround should match the frontage road's type only when Waze could otherwise route a left turn followed by a left turn back to where the turnaround ends. The script follows legal turns from the segment feeding the turnaround (never through the turnaround) and looks for a route back onto the segment it exits onto, within 800 m and 10 segments, whose turns add up to about a 180 degree left (anything from 115 to 245 degrees counts, so gentle at-grade connectors are included). The left | left has to be immediate: the road driven between the first left and the last left (a cross street over or under the highway) can be at most 300 m. A trip round a whole block does not count.
 
 - **Left | left found, one road type at the ends:** type, lock, routing and speed limit are applied as described above.
 - **Left | left found, mixed road types:** the row is flagged for review and nothing is changed.
-- **No left | left:** type, lock, routing and speed limit are left alone and the row is flagged so you can check it. U-turn and exit-turn fixes still apply.
+- **No immediate left | left:** nothing is changed, not even the U-turn prompt. The row is listed as "Left alone" and does not count on the icon.
+- **No immediate left | left, but it is already upgraded** (Primary Street, Ramp, Minor or Major Highway, or locked above L1): the row offers to put it back to Street at L1. Its box is unchecked, and **All** skips it, so it only happens when you tick that row yourself. Routing and speed limit are not touched.
 
 ### Speed limit
 
@@ -50,7 +51,7 @@ These are listed but not applied unless noted:
 
 ## Using it
 
-1. Install the script (see below) and open WME. A round icon appears in a small card at the top of the map. It turns amber with a number when turnarounds need changing, and red with "!" when only review items are found.
+1. Install the script (see below) and open WME. A round icon appears in a small card at the top of the map. It turns red (and pulses) when something is known to be wrong and ready to fix, and amber when nothing is but something is worth a look (rows you can tick to apply, or that need a hand check). The number adds both kinds together. Rows that are only "left alone" are listed but do not count or colour the icon.
 2. Click the icon to open the list. Click a segment ID to select it and center it on the map.
 3. Uncheck anything you don't want, then click **Apply checked**. Use **All** and **None** to change the selection quickly.
 4. Save in WME as you normally do.
@@ -83,6 +84,12 @@ Edit those to match your area's conventions. The type names and ranking are in t
 
 ## Changelog
 
+- 2026.11.30.06: Icon colours: red (pulsing) when something is known to be wrong, amber when something needs a look. The number adds both.
+- 2026.11.30.05: A one-way segment that carries on from the end of a turnaround through a plain node joins the turnaround, so it is changed or reverted with it. The icon counts tick-to-apply rows, and "left alone" rows no longer count or turn it red.
+- 2026.11.30.04: A turnaround with no immediate left | left that is already upgraded gets a tick-to-apply row to put it back to Street at L1 (skipped by **All**).
+- 2026.11.30.03: The two lefts can be up to 300 m apart (was 200 m in .01).
+- 2026.11.30.02: A turnaround with no immediate left | left is left completely alone, including the U-turn prompt.
+- 2026.11.30.01: The left | left has to be immediate. The road between the first and last left can be at most 200 m, so a trip round a whole block no longer counts.
 - 2026.11.29.01: The left | left search accepts routes whose left turns add up to 115 to 245 degrees (was 135 to 225), so gentle at-grade connectors count.
 - 2026.11.27.01: The left | left search reaches 800 m (was 500 m) and visits up to 5,000 segments, so left | left routes a little farther out and turnarounds with several feeding segments are found.
 - 2026.11.26.02: The left | left search tries the nearest routes first and skips repeats, so busy interchanges with many ways around are handled.
