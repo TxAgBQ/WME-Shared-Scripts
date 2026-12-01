@@ -84,6 +84,8 @@ Edit those to match your area's conventions. The type names and ranking are in t
 
 ## Changelog
 
+- 2026.11.30.17: Mixed road types at the two ends (for example Minor Hwy / Ramp) are no longer a review row; the lowest type is used, as before.
+- 2026.11.30.16: The event sent after Apply also says which groups were reverted to Street (used by companion scripts).
 - 2026.11.30.15: Fixes a scan error in .13 and .14 (no turnarounds were found). Update if you installed either.
 - 2026.11.30.14: A turnaround where one end has only unnamed connectors no longer gets a review row; it is left out of the list.
 - 2026.11.30.13: No longer checks or changes the instruction on the turn leaving a one-way turnaround (the check added in 2026.11.12.02 is gone). Also lets companion scripts see what each fix changes.

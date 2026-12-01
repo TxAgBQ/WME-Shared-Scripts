@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.11.30.15
+// @version      2026.11.30.17
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -541,7 +541,7 @@
         const targetType = primaryOnly ? CFG.primaryStreetType : CFG.typeOrder.find((t) => types.has(t));
 
         // Left | left check: the type only has to match the frontage road when Waze could otherwise route a
-        // left, then a left, instead of using the turnaround. Mixed frontage types are left for review.
+        // left, then a left, instead of using the turnaround.
         const feederSet = new Set();
         const exitSet = new Set();
         for (const m of members) {
@@ -553,9 +553,7 @@
             }
         }
         const leftLeft = feederSet.size && exitSet.size ? await findLeftLeft(feederSet, exitSet, idSet) : false;
-        if (leftLeft && types.size > 1) {
-            return review(res, 'Mixed road types at the ends (' + [...types].map(typeName).join(' / ') + ') and a left | left follows. Check by hand.');
-        }
+        // Mixed road types at the two ends (for example Minor Hwy / Ramp) are no longer a review: the lowest type wins, as set in typeOrder.
         // The search ran and found no immediate left | left: leadership says these turnarounds are not to be touched,
         // so nothing at all is changed (not even the U-turn prompt). The row is only listed so it is not a surprise.
         if (feederSet.size && exitSet.size && !leftLeft) {
@@ -878,10 +876,11 @@
         let turns = 0;
         const problems = [];
         const appliedGroups = [];
+        const revertedGroups = [];
         for (const row of rows) {
             try {
                 const r = await applyGroup(row.ids, forced.has(row.key));
-                if (r.done) { done += 1; segs += r.segments; turns += r.turns || 0; appliedGroups.push(row.ids); } else problems.push(row.key + ': ' + r.note);
+                if (r.done) { done += 1; segs += r.segments; turns += r.turns || 0; appliedGroups.push(row.ids); if (row.revert) revertedGroups.push(row.ids); } else problems.push(row.key + ': ' + r.note);
             } catch (e) {
                 problems.push(row.key + ': ' + (e && e.message ? e.message : e));
             }
@@ -893,7 +892,7 @@
         } catch (e) { console.warn(LOG, 'could not restore the view', e); }
         try { await sdk.Editing.clearSelection(); } catch (e) { console.warn(LOG, 'could not clear the selection', e); } // setting turns selects segments
         if (!holdOpen) closePanel(); // the list goes away once the changes are applied (a companion can ask to keep it open)
-        if (appliedGroups.length) emit('applied', { groups: appliedGroups });
+        if (appliedGroups.length) emit('applied', { groups: appliedGroups, reverted: revertedGroups });
         let msg = 'Applied ' + done + ' of ' + rows.length + ' turnaround(s), ' + segs + ' segment(s)' + (turns ? ' and ' + turns + ' turn(s)' : '') + ' changed. Not saved yet: save in WME.';
         if (problems.length) {
             msg += ' Problems: ' + problems.join('; ');
