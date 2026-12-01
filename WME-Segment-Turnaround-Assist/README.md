@@ -84,6 +84,7 @@ Edit those to match your area's conventions. The type names and ranking are in t
 
 ## Changelog
 
+- 2026.11.30.13: No longer checks or changes the instruction on the turn leaving a one-way turnaround (the check added in 2026.11.12.02 is gone). Also lets companion scripts see what each fix changes.
 - 2026.11.30.08: +1 routing follows the frontage +1 and the next-left rule above; removing a +1 is offered as a normal fix.
 - 2026.11.30.07: Sends events other scripts can listen for after a scan and after Apply, and can be asked to keep the list open (used by companion scripts; nothing changes for you).
 - 2026.11.30.06: Icon colours: red (pulsing) when something is known to be wrong, amber when something needs a look. The number adds both.

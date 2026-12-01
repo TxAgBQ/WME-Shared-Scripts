@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.11.30.12
+// @version      2026.11.30.13
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -67,7 +67,6 @@
         typeOrder: [4, 7, 6],
         uTurnOpCode: 'UTURN',
         turnMinZoom: 17,                // turn arrows (needed to set a turn instruction) only exist from this zoom
-        noneOpCode: 'NONE',             // instruction wanted on the turn leaving the turnaround
         maxQuietAngle: 45.5,            // degrees: a turn sharper than this gets a spoken instruction when left on "Waze selected"
         // left | left alternative search. maxCross: the road driven between the first left and the last left must be
         // this short (a cross street over or under the highway), otherwise it is a trip round the block, not an
@@ -665,29 +664,6 @@
         let turnAmbiguous = false;
         if (!hasUTurn && entryTurns.length === 1) turnFixes.push({ turnId: entryTurns[0].id, fromSegmentId: entryTurns[0].fromSegmentId, opCode: CFG.uTurnOpCode, label: 'Turn: U-turn' });
         else if (!hasUTurn && entryTurns.length > 1) turnAmbiguous = true;
-        // The turn leaving the turnaround (one-way turnarounds only) should give no spoken instruction: Voice prompt
-        // None, or Waze selected with a gentle enough angle. If the end splits into several exits, leave them
-        // alone, because drivers then need an instruction to know which one to take.
-        const oneWay = members.every((m) => m.isAtoB !== m.isBtoA);
-        if (oneWay) {
-            const exits = [];
-            for (const m of members) {
-                for (const t of await sdk.DataModel.Turns.getTurnsFromSegment({ segmentId: m.id })) {
-                    if (idSet.has(t.toSegmentId) || !t.isAllowed) continue;
-                    exits.push(t);
-                }
-            }
-            if (exits.length === 1) {
-                const t = exits[0];
-                const op = t.instructionOpCode;
-                let bad = op !== null && op !== undefined && op !== CFG.noneOpCode;
-                if (!bad && (op === null || op === undefined)) {
-                    const angle = await turnAngle(t);
-                    bad = angle !== null && Math.abs(angle) >= CFG.maxQuietAngle;
-                }
-                if (bad) turnFixes.push({ turnId: t.id, fromSegmentId: t.fromSegmentId, opCode: CFG.noneOpCode, label: 'Exit turn: None' });
-            }
-        }
         res.turnFixes = turnFixes;
 
         // Speed limit: if the segment feeding the turnaround and the segment it exits onto have the same speed
