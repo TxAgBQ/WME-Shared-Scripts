@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.11.30.17
+// @version      2026.12.01.15
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -97,6 +97,34 @@
     };
 
     const typeName = (t) => CFG.typeNames[t] || ('type ' + t);
+    // Road type as a small coloured pill, like WME's own road type picker
+    const PILLS = { 1: ['St', '#fffdf0', '#c9c6a8'], 2: ['PS', '#f0e24b'], 3: ['Fwy', '#c279d1'], 4: ['Rmp', '#a9b8aa'], 6: ['MH', '#36a8d4'], 7: ['mH', '#6bc48e'], 17: ['PR', '#b9b26c'], 18: ['RR', '#d02a2a', null, '#fff'], 20: ['PLR', '#a8a8a8'] };
+    function slot(content, cls) {
+        const n = el('span', 'wsta-slot ' + cls);
+        if (typeof content === 'string') n.textContent = content; else if (content) n.append(content);
+        return n;
+    }
+    // Speed limit as a small US style sign (white, black border, SPEED LIMIT over the number)
+    // "remove +1": the +1 inside a red no sign
+    function noPlus() {
+        const n = el('span', 'wsta-noplus');
+        n.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" role="img" aria-label="remove +1" style="display:block;margin-left:-2px"><circle cx="12" cy="12" r="10.3" fill="none" stroke="#e00000" stroke-width="2.4"/><text x="12" y="15.6" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="11" fill="#000">+1</text><path d="M5.2 5.2 18.8 18.8" stroke="#e00000" stroke-width="2.4" stroke-linecap="round"/></svg>';
+        return n;
+    }
+    function slSign(v) {
+        const num = String(v).replace(/\D/g, '');
+        const n = el('span', 'wsta-sign');
+        n.append(el('span', 'wsta-sign-t', 'SPEED LIMIT'), el('span', 'wsta-sign-n', num));
+        return n;
+    }
+    function typePill(t) {
+        const p = PILLS[t] || ['?', '#e0e0e0'];
+        const n = el('span', 'wsta-pill', p[0]);
+        n.style.background = p[1];
+        if (p[2]) n.style.borderColor = p[2];
+        if (p[3]) n.style.color = p[3];
+        return n;
+    }
 
     let sdk = null;
     let turnStreetIds = new Set();
@@ -105,6 +133,7 @@
     let excluded = new Set(store.get('excluded', []));
     let updateSL = !!store.get('updateSL', true); // setting: copy the speed limit onto turnarounds
     let activeKey = null; // row whose link was last clicked (shown highlighted)
+    const revertSeen = new Set();
     const forced = new Set(); // review rows the user chose to override (not remembered)
     const picked = (r) => (r.status === 'fix' && !excluded.has(r.key)) || (r.overridable && forced.has(r.key));
     let scanning = false;
@@ -187,6 +216,8 @@
     // ---------- hooks for companion scripts (none of this changes anything by itself) ----------
     // Plain DOM events on document, details as JSON text, so a companion running in Tampermonkey's sandbox can use them.
     //   out: wsta:scanned  {groups:[{ids,status,info,revert}]}   after every scan of the view
+    //   in:  wsta:apply-ids {ids}  applies just that turnaround if it is a plain fix
+    //        wsta:focus   {ids}                                       a segment number was clicked in the panel
     //        wsta:applied  {groups:[[ids],...]}                  after Apply changed turnarounds (not saved yet)
     //   in:  wsta:scan-now, wsta:open-panel, wsta:close-panel, wsta:hold-open {on:true|false} (keeps the list open after Apply)
     let holdOpen = false;
@@ -198,6 +229,7 @@
         document.addEventListener('wsta:scan-now', () => scheduleScan(0));
         document.addEventListener('wsta:open-panel', () => { if (ui.panel) ui.panel.classList.add('wsta-open'); });
         document.addEventListener('wsta:close-panel', () => closePanel());
+        document.addEventListener('wsta:apply-ids', (e) => { applyChecked((read(e).ids || []).map(String)).catch((x) => console.warn(LOG, 'apply-ids failed', x)); });
         document.addEventListener('wsta:hold-open', (e) => { holdOpen = !!read(e).on; });
     }
 
@@ -220,23 +252,31 @@
     }
 
     // ---------- scanning ----------
+    // Green icon = finished looking and everything in view is fine. Any new scan (map moved, edit made) clears it until it is done.
+    let scanQueued = false, allGood = false, closeCleanUntil = 0;   // closeCleanUntil: after Apply, close the panel once a scan finds nothing left to do
+    function paintDone() {
+        for (const b of [ui && ui.status, ui && ui.fab]) if (b) b.classList.toggle('green', allGood && !scanning && !scanQueued && !dirty);
+    }
     function scheduleScan(delay) {
+        scanQueued = true; paintDone();
         clearTimeout(scanTimer);
         scanTimer = setTimeout(runScan, delay === undefined ? CFG.rescanDelayMs : delay);
     }
 
     async function runScan() {
+        scanQueued = false;
         if (scanning) { dirty = true; return; }
-        scanning = true;
+        scanning = true; paintDone();
         try {
             results = (await scan()).filter((r) => !r.quiet);
             render();
-            emit('scanned', { groups: results.map((r) => ({ ids: r.ids, status: r.status, info: !!r.info, revert: !!r.revert, chg: r.chg || [] })) });
+            if (closeCleanUntil) { if (Date.now() > closeCleanUntil) closeCleanUntil = 0; else if (allGood) { closeCleanUntil = 0; closePanel(); } }
+            emit('scanned', { groups: results.map((r) => ({ ids: r.ids, status: r.status, info: !!r.info, revert: !!r.revert, chg: r.chg || [], cur: r.cur || null, want: r.want || [], note: r.note || '' })) });
         } catch (e) {
             console.error(LOG, 'scan failed', e);
         } finally {
             scanning = false;
-            if (dirty) { dirty = false; scheduleScan(); }
+            if (dirty) { dirty = false; scheduleScan(); } else paintDone();
         }
     }
 
@@ -472,6 +512,16 @@
     async function evaluateGroup(members, force) {
         const ids = members.map((m) => m.id);
         const res = { key: Math.min(...ids), ids, status: 'ok', note: '', perSegment: [], summary: '' };
+        {   // what it looks like now (first segment of the chain), for the simple state line in the panel
+            const m0 = members[0] || {};
+            const kmh = m0.isAtoB === false && m0.isBtoA ? m0.revSpeedLimit : (m0.fwdSpeedLimit || m0.revSpeedLimit);
+            res.cur = {
+                type: m0.roadType,
+                plus: m0.routingRoadType !== null && m0.routingRoadType !== undefined && m0.routingRoadType !== m0.roadType,
+                sl: kmh ? Math.round(kmh / 1.609344) : null,
+                lock: typeof m0.lockRank === 'number' ? m0.lockRank + 1 : null,
+            };
+        }
 
         // The two outer ends of the chain: nodes touched by exactly one segment of the chain.
         const touch = new Map();
@@ -488,6 +538,7 @@
         const namedIds = new Set(); // named frontage/ramp segments feeding the turnaround
         const unnamedOnly = []; // ends with connectors but no named road
         const fallback = [];    // all neighbors, used only when no end has a named road
+        const psEndSegs = [];   // Primary Streets at an end that has no ramp / Minor / Major (that end's road is a Primary Street)
         for (const nodeId of endNodes) {
             const node = await sdk.DataModel.Nodes.getById({ nodeId });
             const here = [];
@@ -496,7 +547,7 @@
             for (const sid of (node && node.connectedSegmentIds) || []) {
                 if (idSet.has(sid)) continue;
                 const other = await sdk.DataModel.Segments.getById({ segmentId: sid });
-                if (!other) return review(res, 'A connected segment is not loaded. Pan or zoom and it will rescan.');
+                if (!other) return review(res, 'Not fully loaded, pan to rescan');
                 if (turnStreetIds.has(other.primaryStreetId)) continue;
                 everyone.push(other);
                 anyHere = true;
@@ -505,7 +556,7 @@
                 namedIds.add(other.id);
             }
             if (!here.length) {
-                if (!anyHere) return review(res, 'Nothing is connected at one end.');
+                if (!anyHere) return review(res, 'Nothing connected at one end');
                 unnamedOnly.push(nodeId);
             }
             // A ramp that branches off the frontage road at this end ("to Loop 1 S") does not decide the type
@@ -516,6 +567,7 @@
             fallback.push(...(hasHighway ? everyone.filter((n) => n.roadType !== CFG.rampType) : everyone));
             neighbors.push(...kept);
             endHasUsable.push(kept.some((n) => CFG.typeOrder.includes(n.roadType)));
+            if (!endHasUsable[endHasUsable.length - 1]) psEndSegs.push(...kept.filter((n) => n.roadType === CFG.primaryStreetType));
         }
 
         // No named road at either end (only unnamed connectors): use those, but only as an override.
@@ -530,15 +582,19 @@
         // Otherwise only Ramp / Minor / Major segments count as the road to copy. Anything else at an end
         // (a cross street such as Uhland Rd meeting the frontage road) is ignored.
         const usable = primaryOnly ? neighbors : neighbors.filter((n) => CFG.typeOrder.includes(n.roadType));
+        // Ends that disagree (a Minor/Major Hwy at one end, a Primary Street at the other) make this act like an at grade
+        // connector, not a turnaround: the lowest type wins (the Primary Street) and no left | left is needed for it.
+        const agc = !primaryOnly && usable.length > 0 && psEndSegs.length > 0;
+        if (agc) usable.push(...psEndSegs);
         if (!usable.length) {
-            const found = [...allTypes].map(typeName).join(' / ');
-            return review(res, 'No Ramp/Minor/Major Highway at either end (found: ' + found + ').');
+            return review(res, 'No ramp or highway at either end');
         }
         // One end with nothing usable (for example a Street): can be applied, but only as an override.
-        const override = (!primaryOnly && endHasUsable.some((ok) => !ok)) || unnamedOnly.length > 0;
+        const noNamedEnd = unnamedOnly.length === endNodes.length;      // only unnamed connectors at every end
+        const override = noNamedEnd;   // an end with nothing usable is fine as long as the other end has a Ramp/Minor/Major to copy
         const types = new Set(usable.map((n) => n.roadType));
         // Lowest type among the usable neighbors at both ends.
-        const targetType = primaryOnly ? CFG.primaryStreetType : CFG.typeOrder.find((t) => types.has(t));
+        const targetType = primaryOnly ? CFG.primaryStreetType : (agc ? [CFG.rampType, CFG.primaryStreetType, 7, 6] : CFG.typeOrder).find((t) => types.has(t));
 
         // Left | left check: the type only has to match the frontage road when Waze could otherwise route a
         // left, then a left, instead of using the turnaround.
@@ -556,8 +612,7 @@
         // Mixed road types at the two ends (for example Minor Hwy / Ramp) are no longer a review: the lowest type wins, as set in typeOrder.
         // The search ran and found no immediate left | left: leadership says these turnarounds are not to be touched,
         // so nothing at all is changed (not even the U-turn prompt). The row is only listed so it is not a surprise.
-        if (feederSet.size && exitSet.size && !leftLeft) {
-            const base = 'No immediate left | left after this turnaround (the two lefts would be more than ' + CFG.leftLeft.maxCross + ' m apart, or there is none)';
+        if (!agc && feederSet.size && exitSet.size && !leftLeft) {
             // If it was already upgraded (Primary Street/Ramp/Minor/Major type, or locked above L1), offer to put it back
             // to Street at L1. That is only ever done when the user ticks the row's box (an override row).
             const upgradedTypes = [...CFG.typeOrder, CFG.primaryStreetType];
@@ -570,19 +625,20 @@
             }
             if (!revert.length) {
                 res.info = true; // nothing to do and nothing wrong: listed, but it does not count or turn the icon red
-                return review(res, base + '.');
+                res.noChange = true;
+                return review(res, 'No change (no left | left)');
             }
-            const nowTypes = [...new Set(members.map((m) => typeName(m.roadType)))].join(' / ');
-            const nowLock = 'L' + (Math.max(...members.map((m) => m.lockRank || 0)) + 1);
             if (!force) {
                 res.status = 'review';
                 res.overridable = true;
                 res.revert = true;
-                res.note = base + ', but it is already upgraded (' + nowTypes + ', ' + nowLock + '). Check the box to put it back to Street, L1.';
+                res.note = 'No left | left. Put back to Street, L1?';
+                res.want = [{ k: 'type', v: CFG.streetType }, { k: 'lock', v: 'L1' }];
+                res.reason = 'No left | left';
                 return res;
             }
             for (const p of revert) {
-                if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: p.id }))) return review(res, 'You cannot edit segment ' + p.id + ' (revert to Street, L1 needed).');
+                if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: p.id }))) return review(res, "Can't edit (locked or outside area)");
             }
             res.perSegment = revert;
             res.turnFixes = [];
@@ -614,6 +670,8 @@
             const wantPlusOne = feedersPlusOne && leftMajor;
             targetRoute = wantPlusOne ? MAJOR : targetType;
             copyRoute = true;
+        } else if (agc) {
+            targetRoute = null; copyRoute = false;      // routing is left alone on a connector between different road types
         } else {
             const routes = new Set(usable.map((n) => n.routingRoadType));
             targetRoute = routes.size === 1 ? [...routes][0] : null;
@@ -621,7 +679,7 @@
         }
 
         for (const seg of members) {
-            if (!leftLeft) break; // no left | left: type, lock and routing are left alone
+            if (!leftLeft && !agc) break; // no left | left: type, lock and routing are left alone (an at grade connector style turnaround skips this)
             const changes = {};
             if (seg.roadType !== targetType) changes.roadType = targetType;
             if (seg.lockRank < lockGoal) changes.lockRank = lockGoal;
@@ -710,9 +768,9 @@
 
         if (!res.perSegment.length && !turnFixes.length) {
             const turnIssues = [];
-            if (!leftLeft) turnIssues.push('No immediate left | left after this turnaround (the two lefts would be more than ' + CFG.leftLeft.maxCross + ' m apart, or there is none), so type, lock, routing and speed limit are left as is.');
-            if (turnBlocked) turnIssues.push('The turn onto the turnaround is not enabled.');
-            if (turnAmbiguous) turnIssues.push('Several turns lead onto the turnaround and none is set to U-turn (set the right one by hand).');
+            if (!leftLeft && !agc) turnIssues.push('No left | left, nothing to change');
+            if (turnBlocked) turnIssues.push('Entry turn not enabled');
+            if (turnAmbiguous) turnIssues.push('Several entry turns, none U-turn. Set by hand');
             if (turnIssues.length) return review(res, turnIssues.join(' '));
             res.summary = 'Already matches';
             return res;
@@ -733,8 +791,14 @@
         if (res.perSegment.some((p) => p.changes.routingRoadType !== undefined)) res.chg.push(targetRoute === targetType ? 'rt:-1' : 'rt:+1');
         if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) res.chg.push('sl:' + Math.round(res.speedLimit / 1.609344));
         if (turnFixes.length) res.chg.push('turn');
+        res.want = [];                                  // what Apply would change, for the green / amber line
+        if (res.perSegment.some((p) => p.changes.roadType !== undefined)) res.want.push({ k: 'type', v: targetType });
+        if (res.perSegment.some((p) => p.changes.routingRoadType !== undefined)) res.want.push({ k: 'plus', v: targetRoute === targetType ? 'remove +1' : '+1' });
+        if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) res.want.push({ k: 'sl', v: 'SL ' + Math.round(res.speedLimit / 1.609344) });
+        if (res.perSegment.some((p) => p.changes.lockRank !== undefined)) res.want.push({ k: 'lock', v: 'L' + (lockGoal + 1) });
+        for (const f of turnFixes) res.want.push({ k: 'turn', v: f.label });
         for (const f of turnFixes) parts.push(f.label);
-        if (!leftLeft) parts.push('no left | left, type not changed');
+        if (!leftLeft && !agc) parts.push('no left | left, type not changed');
         // Not fixable by the script: shown so it is not forgotten.
         if (turnAmbiguous) parts.push('also set the U-turn by hand (several turns lead in)');
         if (turnBlocked) parts.push('turn onto it is not enabled');
@@ -743,15 +807,15 @@
         // All or nothing: if any segment of the chain is not editable, flag the whole thing.
         for (const p of res.perSegment) {
             const allowed = await sdk.DataModel.Segments.hasPermissions({ segmentId: p.id });
-            if (!allowed) return review(res, 'You cannot edit segment ' + p.id + ' (' + res.summary + ' needed).');
+            if (!allowed) return review(res, "Can't edit (locked or outside area)");
         }
 
-        if (unnamedOnly.length && !force && res.perSegment.length) { res.quiet = true; res.status = 'review'; return res; }   // only unnamed connectors at one end: not worth a warning, left out of the list
+        if (noNamedEnd && !force && res.perSegment.length) { res.quiet = true; res.status = 'review'; return res; }   // only unnamed connectors at every end: not worth a warning (one named end is enough to decide), left out of the list
         if (override && !force && res.perSegment.length) {
             const found = [...allTypes].map(typeName).join(' / ');
             res.status = 'review';
             res.overridable = true;
-            res.note = (unnamedOnly.length ? 'One end has no named road, only unnamed connectors' : 'One end has no Ramp/Minor/Major Highway') + ' (found: ' + found + '). Would apply: ' + res.summary + '. Check the box to override.';
+            res.note = (noNamedEnd ? 'No named road at either end, only unnamed connectors' : 'One end has no Ramp/Minor/Major Highway') + ' (found: ' + found + '). Would apply: ' + res.summary + '. Check the box to override.';
             return res;
         }
         res.status = 'fix';
@@ -860,9 +924,10 @@
         return { done: true, segments: res.perSegment.length, turns: (res.turnFixes || []).length };
     }
 
-    async function applyChecked() {
+    async function applyChecked(only) {
         if (applying) return;
-        const rows = results.filter(picked);
+        // a companion (the Queue) can ask for one turnaround only: that row is applied if it is a plain fix, whatever is ticked
+        const rows = Array.isArray(only) ? results.filter((r) => r.status === 'fix' && r.ids.some((i) => only.includes(String(i)))) : results.filter(picked);
         if (!rows.length) return;
         if (!(await sdk.Editing.isEditingAllowed())) {
             setNote('Editing is not allowed right now.');
@@ -892,7 +957,7 @@
         } catch (e) { console.warn(LOG, 'could not restore the view', e); }
         try { await sdk.Editing.clearSelection(); } catch (e) { console.warn(LOG, 'could not clear the selection', e); } // setting turns selects segments
         if (!holdOpen) closePanel(); // the list goes away once the changes are applied (a companion can ask to keep it open)
-        if (appliedGroups.length) emit('applied', { groups: appliedGroups, reverted: revertedGroups });
+        if (appliedGroups.length) { closeCleanUntil = Date.now() + 15000; emit('applied', { groups: appliedGroups, reverted: revertedGroups }); }
         let msg = 'Applied ' + done + ' of ' + rows.length + ' turnaround(s), ' + segs + ' segment(s)' + (turns ? ' and ' + turns + ' turn(s)' : '') + ' changed. Not saved yet: save in WME.';
         if (problems.length) {
             msg += ' Problems: ' + problems.join('; ');
@@ -925,6 +990,7 @@
       background:#fff;color:#6b7280;display:flex;align-items:center;justify-content:center;cursor:pointer}
     .wsta-status.red{border-color:#d93025;color:#d93025;animation:wsta-pulse 1.6s ease-out infinite}
     .wsta-status.amber{border-color:#f29900;color:#c77700}
+    .wsta-status.green{border-color:#1a7f37;color:#1a7f37}
     .wsta-badge{position:absolute;top:-6px;right:-6px;min-width:16px;height:16px;padding:0 3px;border-radius:8px;
       box-sizing:border-box;background:#d93025;color:#fff;font-size:10px;font-weight:700;line-height:16px;
       text-align:center;display:none}
@@ -935,8 +1001,9 @@
     .wsta-fab.show{display:flex}
     .wsta-fab.floating{position:fixed;right:12px;top:66%;z-index:999990}
     .wsta-fab.amber{color:#c77700}
+    .wsta-fab.green{color:#1a7f37}
     .wsta-fab.red{color:#d93025}
-    .wsta-panel{position:absolute;top:calc(100% + 6px);left:0;width:320px;display:none;background:#fff;
+    .wsta-panel{position:absolute;top:calc(100% + 6px);left:0;width:370px;display:none;background:#fff;
       border:1px solid #dadce0;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.35);padding:8px;cursor:default}
     .wsta-panel.wsta-open{display:block}
     .wsta-summary{font-weight:600;margin-bottom:6px}
@@ -945,8 +1012,20 @@
     .wsta-row{display:flex;gap:6px;align-items:flex-start;padding:5px 2px;border-bottom:1px solid #eef1f3}
     .wsta-row input{margin-top:2px}
     .wsta-row.wsta-active{background:#e8f0fe;box-shadow:inset 3px 0 0 #1a73e8}
-    .wsta-row a{color:#0b66c3;cursor:pointer;text-decoration:underline;white-space:nowrap}
+    .wsta-row a{color:#0b66c3;cursor:pointer;text-decoration:underline;white-space:nowrap;flex:none;width:92px;overflow:hidden;text-overflow:ellipsis}
     .wsta-note{color:#8a5b00}
+    .wsta-text{flex:1;min-width:0}
+    .wsta-state{display:flex;align-items:center;flex-wrap:wrap;color:#000;font-weight:600}
+    .wsta-slot{display:inline-block;white-space:nowrap;flex:none;box-sizing:border-box;overflow:visible}
+    .wsta-state,.wsta-want{flex-wrap:nowrap}.wsta-s-type{width:42px}.wsta-s-plus{width:62px}.wsta-s-sl{width:54px}.wsta-s-lock{width:30px}
+    .wsta-sign{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:30px;background:#fff;color:#000;border:1.5px solid #000;border-radius:3px;line-height:1;vertical-align:middle}
+    .wsta-sign-t{font-size:5px;font-weight:700;letter-spacing:0;white-space:normal;text-align:center;width:20px;line-height:5.5px}
+    .wsta-sign-n{font-size:14px;font-weight:700;margin-top:1px}
+    .wsta-turn{margin-left:8px}
+    .wsta-chain{font-weight:normal;color:#666;font-size:11px}
+    .wsta-want{display:flex;align-items:center;flex-wrap:wrap;margin-top:2px}
+    .wsta-green{color:#1a7f37;font-weight:600}
+    .wsta-pill{display:inline-block;box-sizing:border-box;width:36px;text-align:center;padding:0;border-radius:12px;border:1px solid rgba(0,0,0,.25);font-size:11px;font-weight:700;line-height:18px;color:#222}
     .wsta-review .wsta-note{color:#8a5300}
     .wsta-actions{display:flex;gap:6px;margin-top:8px}
     .wsta-actions button{border:1px solid #dadce0;background:#f4f6f8;border-radius:4px;padding:3px 8px;cursor:pointer}
@@ -1159,6 +1238,8 @@
             b.classList.toggle('red', fix.length > 0);                   // known wrong, fix it
             b.classList.toggle('amber', fix.length === 0 && check > 0);  // worth a look
         }
+        allGood = fix.length === 0 && check === 0;
+        paintDone();
         renderTitles();
 
         ui.summary.textContent = fix.length + ' to fix · ' + (rev.length - infoRows.length) + ' need review · ' +
@@ -1178,6 +1259,7 @@
                     updateApplyButton();
                 });
             } else if (r.overridable) {
+                if (r.revert && !revertSeen.has(r.key)) { revertSeen.add(r.key); forced.add(r.key); }   // reverts start ticked, for rapid approval; untick to leave one
                 box.checked = forced.has(r.key);
                 box.addEventListener('change', () => {
                     if (box.checked) forced.add(r.key); else forced.delete(r.key);
@@ -1190,11 +1272,38 @@
             link.title = r.ids.length > 1 ? 'Show and select all ' + r.ids.length + ' segments of this turnaround (right-click to copy)' : 'Show and select this segment (right-click to copy the number)';
             link.addEventListener('click', () => {
                 activeKey = r.key;
+                emit('focus', { ids: r.ids });
                 for (const x of ui.list.querySelectorAll('.wsta-row')) x.classList.remove('wsta-active');
                 row.classList.add('wsta-active');
                 showOnMap(r.ids);
             });
-            const text = el('span', 'wsta-note', r.status === 'fix' ? r.summary : (r.info ? 'Left alone: ' : 'Review: ') + r.note);
+            const text = el('div', 'wsta-text');
+            const cur = r.cur;
+            if (cur) {
+                const st = el('div', 'wsta-state');
+                st.append(slot(typePill(cur.type), 'wsta-s-type'), slot(cur.plus ? '+1' : '', 'wsta-s-plus'), slot(cur.sl ? slSign(cur.sl) : '', 'wsta-s-sl'), slot(cur.lock ? 'L' + cur.lock : '', 'wsta-s-lock'));
+                if (r.ids.length > 1) st.append(el('span', 'wsta-chain', r.ids.length + ' seg'));
+                text.append(st);
+            }
+            const want = el('div', r.status === 'fix' ? 'wsta-want wsta-green' : 'wsta-want wsta-note');
+            if (r.status === 'fix' && r.want && r.want.length) {
+                const by = (k) => r.want.find((w) => w.k === k);
+                want.append(slot(by('type') ? typePill(by('type').v) : '', 'wsta-s-type'), slot(by('plus') ? (by('plus').v === 'remove +1' ? noPlus() : by('plus').v) : '', 'wsta-s-plus'),
+                    slot(by('sl') ? slSign(by('sl').v) : '', 'wsta-s-sl'), slot(by('lock') ? by('lock').v : '', 'wsta-s-lock'));
+                for (const w of r.want.filter((x) => x.k === 'turn')) want.append(el('span', 'wsta-turn', w.v));
+            } else if (r.status === 'fix') {
+                want.textContent = r.summary;
+            } else if (r.noChange) {
+                want.className = 'wsta-want wsta-green';                   // expected, nothing to do: green
+                want.textContent = r.note;
+            } else if (r.want && r.want.length) {                          // review row that shows what ticking the box would do
+                const by = (k) => r.want.find((w) => w.k === k);
+                want.append(slot(by('type') ? typePill(by('type').v) : '', 'wsta-s-type'), slot('', 'wsta-s-plus'), slot('', 'wsta-s-sl'), slot(by('lock') ? by('lock').v : '', 'wsta-s-lock'));
+                if (r.reason) want.append(el('span', 'wsta-turn', r.reason));
+            } else {
+                want.textContent = r.note;
+            }
+            text.append(want);
             link.addEventListener('contextmenu', (ev) => {   // right-click the number to copy it
                 ev.preventDefault();
                 const txt = r.ids.join(', ');

@@ -14,7 +14,7 @@ A turnaround needs fixing when any of these differ from what it should be:
 
 | Property | Rule |
 | --- | --- |
-| Road type | Only changed when a **left | left** is possible (see below). Copied from the frontage road. Only Ramp, Minor Highway and Major Highway count. If the two ends differ, the lowest type wins (Ramp, then Minor Hwy, then Major Hwy). A ramp that branches off the frontage road does not decide the type when a Minor or Major Highway (named or unnamed) is also at that end. |
+| Road type | Only changed when a **left | left** is possible (see below). Copied from the frontage road. Only Ramp, Minor Highway and Major Highway count. If the two ends differ, the lowest type wins (Ramp, then Minor Hwy, then Major Hwy). A Primary Street at one end and a Minor or Major Highway at the other counts as an at-grade connector: it stays a Primary Street and needs no left | left. A ramp that branches off the frontage road does not decide the type when a Minor or Major Highway (named or unnamed) is also at that end. |
 | Lock | Raised to L5, or to your own maximum rank if that is lower. It never lowers a lock. |
 | Routing (+1) | A turnaround that becomes a Minor Highway gets +1 to Major Highway only when the Minor Highway segments feeding it all have +1 **and** the first left of its left | left turns onto a Major Highway. Otherwise it should have no +1, and an existing +1 is offered for removal as a normal fix (the SDK cannot clear it, so routing is set equal to the road's own type). Other turnaround types copy the frontage's +1 when every named frontage segment shares the same one. |
 | Speed limit | If every inbound segment and every outbound segment of a one-way turnaround has the same speed limit (in the direction of travel), the turnaround gets that exact limit. If they differ, or any has none, it is left alone. |
@@ -84,6 +84,14 @@ Edit those to match your area's conventions. The type names and ranking are in t
 
 ## Changelog
 
+- 2026.12.01.15: A "remove +1" change is drawn as the +1 inside a red no sign.
+- 2026.12.01.14: A companion script can ask the panel to apply just one turnaround.
+- 2026.12.01.13: The scan event sent to companion scripts also carries each turnaround's current and wanted state.
+- 2026.12.01.12: A turnaround between a Minor or Major Highway at one end and a Primary Street at the other acts like an at-grade connector: the lowest type (the Primary Street) is used and no left | left is needed.
+- 2026.12.01.11: Clicking a segment number tells companion scripts, so they can highlight it.
+- 2026.12.01.10: The speed limit is shown as a small speed limit sign.
+- 2026.12.01.09: Columns line up on every row (road type, +1, speed limit, lock). A row without +1 leaves that space blank.
+- 2026.12.01.01 to .08: Simpler rows: a road type pill, +1, speed limit and lock in black, with the change underneath in green (nothing to think about) or amber (needs a look). The panel closes after Apply when nothing is left, the toolbar icon turns green when the scan is done and everything is fine, Street and L1 turnarounds with no left | left show a green "No change" (or an amber row offering to put them back to Street, L1), and the messages are shorter.
 - 2026.11.30.17: Mixed road types at the two ends (for example Minor Hwy / Ramp) are no longer a review row; the lowest type is used, as before.
 - 2026.11.30.16: The event sent after Apply also says which groups were reverted to Street (used by companion scripts).
 - 2026.11.30.15: Fixes a scan error in .13 and .14 (no turnarounds were found). Update if you installed either.
