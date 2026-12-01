@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.01.18
+// @version      2026.12.01.19
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -626,6 +626,17 @@
                 if (!o || o.roadType !== CFG.rampType) { allRamps = false; break; }
             }
             if (allRamps) { targetType = CFG.rampType; agc = true; }
+        }
+        // The turnaround is only the first piece of a crossover: it exits onto a connector ("to Loop 1604 E", or a ramp) that then
+        // joins the other frontage road (a diverging diamond, for example). That connector IS the left | left, so this acts like an
+        // at grade connector: type, +1, speed limit and lock stay as they are and it is never offered back as a Street.
+        if (!agc && feederSet.size && exitSet.size) {
+            for (const sid of exitSet) {
+                const o = await sdk.DataModel.Segments.getById({ segmentId: sid });
+                if (!o) continue;
+                const nm = (await streetNameOf(o)) || '';
+                if (o.roadType === CFG.rampType || (/^to\s/i.test(nm) && o.roadType !== CFG.streetType)) { agc = true; break; }
+            }
         }
         const leftLeft = feederSet.size && exitSet.size ? await findLeftLeft(feederSet, exitSet, idSet) : false;
         // Mixed road types at the two ends (for example Minor Hwy / Ramp) are no longer a review: the lowest type wins, as set in typeOrder.
