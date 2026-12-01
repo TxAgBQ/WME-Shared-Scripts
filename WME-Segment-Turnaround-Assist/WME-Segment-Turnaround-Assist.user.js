@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.01.19
+// @version      2026.12.01.20
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -71,7 +71,7 @@
         // left | left alternative search. maxCross: the road driven between the first left and the last left must be
         // this short (a cross street over or under the highway), otherwise it is a trip round the block, not an
         // "immediate" left | left. leftMin: a turn this far left or more counts as one of the lefts.
-        leftLeft: { maxMeters: 800, maxDepth: 10, maxVisits: 5000, minTotal: -245, maxTotal: -115, maxCross: 300, leftMin: -15 },
+        leftLeft: { maxMeters: 800, maxDepth: 16, maxVisits: 8000, minTotal: -245, maxTotal: -115, maxCross: 300, leftMin: -15 },
                    // instruction the turn into a turnaround should carry
         tailMaxSegments: 2,             // up to this many plain-node continuation segments are added to each chain
         tailMaxMeters: 300,             // and only if each one is this short or shorter
