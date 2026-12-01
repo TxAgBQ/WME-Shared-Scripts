@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.01.16
+// @version      2026.12.01.17
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -109,6 +109,14 @@
     function noPlus() {
         const n = el('span', 'wsta-noplus');
         n.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" role="img" aria-label="remove +1" style="display:block;margin-left:-2px"><circle cx="12" cy="12" r="10.3" fill="none" stroke="#e00000" stroke-width="2.4"/><text x="12" y="15.6" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="11" fill="#000">+1</text><path d="M5.2 5.2 18.8 18.8" stroke="#e00000" stroke-width="2.4" stroke-linecap="round"/></svg>';
+        return n;
+    }
+    // Lock level as a small coloured square (L1 to L6)
+    const LOCK_COLORS = {1:'#1fa38b',2:'#74a9ee',3:'#f2b600',4:'#4a2f12',5:'#a371d6',6:'#d23232'};
+    function lockChip(v) {
+        const num = Number(String(v).replace(/\D/g, ''));
+        const n = el('span', 'wsta-lock', 'L' + num);
+        n.style.background = LOCK_COLORS[num] || '#888';
         return n;
     }
     function slSign(v) {
@@ -1035,6 +1043,7 @@
     .wsta-chain{font-weight:normal;color:#666;font-size:11px}
     .wsta-want{display:flex;align-items:center;flex-wrap:wrap;margin-top:2px}
     .wsta-green{color:#1a7f37;font-weight:600}
+    .wsta-lock{display:inline-block;box-sizing:border-box;min-width:24px;padding:0 4px;text-align:center;border-radius:4px;color:#fff;font-size:11px;font-weight:700;line-height:18px}
     .wsta-pill{display:inline-block;box-sizing:border-box;width:36px;text-align:center;padding:0;border-radius:12px;border:1px solid rgba(0,0,0,.25);font-size:11px;font-weight:700;line-height:18px;color:#222}
     .wsta-review .wsta-note{color:#8a5300}
     .wsta-actions{display:flex;gap:6px;margin-top:8px}
@@ -1291,7 +1300,7 @@
             const cur = r.cur;
             if (cur) {
                 const st = el('div', 'wsta-state');
-                st.append(slot(typePill(cur.type), 'wsta-s-type'), slot(cur.plus ? '+1' : '', 'wsta-s-plus'), slot(cur.sl ? slSign(cur.sl) : '', 'wsta-s-sl'), slot(cur.lock ? 'L' + cur.lock : '', 'wsta-s-lock'));
+                st.append(slot(typePill(cur.type), 'wsta-s-type'), slot(cur.plus ? '+1' : '', 'wsta-s-plus'), slot(cur.sl ? slSign(cur.sl) : '', 'wsta-s-sl'), slot(cur.lock ? lockChip(cur.lock) : '', 'wsta-s-lock'));
                 if (r.ids.length > 1) st.append(el('span', 'wsta-chain', r.ids.length + ' seg'));
                 text.append(st);
             }
@@ -1299,7 +1308,7 @@
             if (r.status === 'fix' && r.want && r.want.length) {
                 const by = (k) => r.want.find((w) => w.k === k);
                 want.append(slot(by('type') ? typePill(by('type').v) : '', 'wsta-s-type'), slot(by('plus') ? (by('plus').v === 'remove +1' ? noPlus() : by('plus').v) : '', 'wsta-s-plus'),
-                    slot(by('sl') ? slSign(by('sl').v) : '', 'wsta-s-sl'), slot(by('lock') ? by('lock').v : '', 'wsta-s-lock'));
+                    slot(by('sl') ? slSign(by('sl').v) : '', 'wsta-s-sl'), slot(by('lock') ? lockChip(by('lock').v) : '', 'wsta-s-lock'));
                 for (const w of r.want.filter((x) => x.k === 'turn')) want.append(el('span', 'wsta-turn', w.v));
             } else if (r.status === 'fix') {
                 want.textContent = r.summary;
@@ -1308,7 +1317,7 @@
                 want.textContent = r.note;
             } else if (r.want && r.want.length) {                          // review row that shows what ticking the box would do
                 const by = (k) => r.want.find((w) => w.k === k);
-                want.append(slot(by('type') ? typePill(by('type').v) : '', 'wsta-s-type'), slot('', 'wsta-s-plus'), slot('', 'wsta-s-sl'), slot(by('lock') ? by('lock').v : '', 'wsta-s-lock'));
+                want.append(slot(by('type') ? typePill(by('type').v) : '', 'wsta-s-type'), slot('', 'wsta-s-plus'), slot('', 'wsta-s-sl'), slot(by('lock') ? lockChip(by('lock').v) : '', 'wsta-s-lock'));
                 if (r.reason) want.append(el('span', 'wsta-turn', r.reason));
             } else {
                 want.textContent = r.note;

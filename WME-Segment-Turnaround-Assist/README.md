@@ -84,6 +84,7 @@ Edit those to match your area's conventions. The type names and ranking are in t
 
 ## Changelog
 
+- 2026.12.01.17: The lock level is shown as a small coloured chip (L1 to L6) instead of text.
 - 2026.12.01.16: When every segment feeding a turnaround and every segment it exits onto is a Ramp, it stays a Ramp, whatever frontage road is at its ends. No left | left is needed for this.
 - 2026.12.01.15: A "remove +1" change is drawn as the +1 inside a red no sign.
 - 2026.12.01.14: A companion script can ask the panel to apply just one turnaround.
