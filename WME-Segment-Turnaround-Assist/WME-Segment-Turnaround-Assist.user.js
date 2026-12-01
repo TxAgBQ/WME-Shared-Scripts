@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.01.17
+// @version      2026.12.01.18
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -135,6 +135,7 @@
     }
 
     let sdk = null;
+    let slClearOk = true;               // set false if WME refuses to clear a speed limit, so a ramp is not offered a change that cannot be made
     let turnStreetIds = new Set();
     let userRank = 0;
     let results = [];
@@ -743,7 +744,18 @@
 
         // Speed limit: if the segment feeding the turnaround and the segment it exits onto have the same speed
         // limit, the turnaround gets that exact value. If they differ (or either has none), it is left alone.
-        if (updateSL && leftLeft && oneWay && slFeeders.size) {
+        // A turnaround that is a Ramp carries no speed limit: an existing one is cleared and none is copied.
+        if (updateSL && targetType === CFG.rampType && slClearOk) {
+            for (const m of members) {
+                const fields = ['fwdSpeedLimit', 'revSpeedLimit'].filter((k) => m[k]);
+                if (!fields.length) continue;
+                let p = res.perSegment.find((x) => x.id === m.id);
+                if (!p) { p = { id: m.id, changes: {} }; res.perSegment.push(p); }
+                for (const k of fields) p.changes[k] = null;
+                res.slClear = true;
+            }
+        }
+        if (updateSL && leftLeft && oneWay && slFeeders.size && targetType !== CFG.rampType) {
             const feederIds = slFeeders;
             const exitIds = new Set();
             for (const m of members) {
@@ -800,19 +812,19 @@
             parts.push('Lock: L' + (lockGoal + 1) + (lockGoal < CFG.targetLockRank ? ' (your max)' : ''));
         }
         if (res.perSegment.some((p) => p.changes.routingRoadType !== undefined)) parts.push(targetRoute === targetType ? 'Routing: remove +1' : 'Routing: +1 to ' + typeName(targetRoute));
-        if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) parts.push('Speed limit: ' + Math.round(res.speedLimit / 1.609344) + ' mph');
+        if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) parts.push(res.slClear ? 'Speed limit: none' : 'Speed limit: ' + Math.round(res.speedLimit / 1.609344) + ' mph');
         // Short tokens for the Queue list: type:<abbr>, lock, rt:+1 / rt:-1, sl:<mph>, turn
         const abbr = { 1: 'St', 2: 'PS', 4: 'Rp', 6: 'MH', 7: 'mH' };
         res.chg = [];
         if (res.perSegment.some((p) => p.changes.roadType !== undefined)) res.chg.push('type:' + (abbr[targetType] || '?'));
         if (res.perSegment.some((p) => p.changes.lockRank !== undefined)) res.chg.push('lock');
         if (res.perSegment.some((p) => p.changes.routingRoadType !== undefined)) res.chg.push(targetRoute === targetType ? 'rt:-1' : 'rt:+1');
-        if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) res.chg.push('sl:' + Math.round(res.speedLimit / 1.609344));
+        if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) res.chg.push('sl:' + (res.slClear ? 'none' : Math.round(res.speedLimit / 1.609344)));
         if (turnFixes.length) res.chg.push('turn');
         res.want = [];                                  // what Apply would change, for the green / amber line
         if (res.perSegment.some((p) => p.changes.roadType !== undefined)) res.want.push({ k: 'type', v: targetType });
         if (res.perSegment.some((p) => p.changes.routingRoadType !== undefined)) res.want.push({ k: 'plus', v: targetRoute === targetType ? 'remove +1' : '+1' });
-        if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) res.want.push({ k: 'sl', v: 'SL ' + Math.round(res.speedLimit / 1.609344) });
+        if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) res.want.push({ k: 'sl', v: res.slClear ? 'none' : 'SL ' + Math.round(res.speedLimit / 1.609344) });
         if (res.perSegment.some((p) => p.changes.lockRank !== undefined)) res.want.push({ k: 'lock', v: 'L' + (lockGoal + 1) });
         for (const f of turnFixes) res.want.push({ k: 'turn', v: f.label });
         for (const f of turnFixes) parts.push(f.label);
@@ -920,7 +932,15 @@
         if (res.status !== 'fix') return { skipped: true, note: res.status === 'ok' ? 'already matches' : res.note };
 
         for (const p of res.perSegment) {
-            await sdk.DataModel.Segments.updateSegment({ segmentId: p.id, ...p.changes });
+            try {
+                await sdk.DataModel.Segments.updateSegment({ segmentId: p.id, ...p.changes });
+            } catch (e) {
+                const rest = Object.fromEntries(Object.entries(p.changes).filter(([, v]) => v !== null));
+                if (Object.keys(rest).length === Object.keys(p.changes).length) throw e;   // not a clear that failed
+                slClearOk = false;                                                          // WME will not clear a speed limit: stop offering it
+                console.warn(LOG, 'could not clear a speed limit', e);
+                if (Object.keys(rest).length) await sdk.DataModel.Segments.updateSegment({ segmentId: p.id, ...rest });
+            }
         }
         for (const t of res.turnFixes || []) {
             if (!(await setTurnInstruction(t.turnId, t.fromSegmentId, t.opCode))) {
@@ -1308,7 +1328,7 @@
             if (r.status === 'fix' && r.want && r.want.length) {
                 const by = (k) => r.want.find((w) => w.k === k);
                 want.append(slot(by('type') ? typePill(by('type').v) : '', 'wsta-s-type'), slot(by('plus') ? (by('plus').v === 'remove +1' ? noPlus() : by('plus').v) : '', 'wsta-s-plus'),
-                    slot(by('sl') ? slSign(by('sl').v) : '', 'wsta-s-sl'), slot(by('lock') ? lockChip(by('lock').v) : '', 'wsta-s-lock'));
+                    slot(by('sl') ? (by('sl').v === 'none' ? 'no SL' : slSign(by('sl').v)) : '', 'wsta-s-sl'), slot(by('lock') ? lockChip(by('lock').v) : '', 'wsta-s-lock'));
                 for (const w of r.want.filter((x) => x.k === 'turn')) want.append(el('span', 'wsta-turn', w.v));
             } else if (r.status === 'fix') {
                 want.textContent = r.summary;
