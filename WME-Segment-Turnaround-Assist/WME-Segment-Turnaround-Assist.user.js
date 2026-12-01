@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.11.30.08
+// @version      2026.11.30.12
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -189,7 +189,7 @@
     // Plain DOM events on document, details as JSON text, so a companion running in Tampermonkey's sandbox can use them.
     //   out: wsta:scanned  {groups:[{ids,status,info,revert}]}   after every scan of the view
     //        wsta:applied  {groups:[[ids],...]}                  after Apply changed turnarounds (not saved yet)
-    //   in:  wsta:scan-now, wsta:open-panel, wsta:hold-open {on:true|false} (keeps the list open after Apply)
+    //   in:  wsta:scan-now, wsta:open-panel, wsta:close-panel, wsta:hold-open {on:true|false} (keeps the list open after Apply)
     let holdOpen = false;
     function emit(name, detail) {
         try { document.dispatchEvent(new CustomEvent('wsta:' + name, { detail: JSON.stringify(detail) })); } catch (e) { /* ignore */ }
@@ -198,6 +198,7 @@
         const read = (e) => { try { return JSON.parse(e.detail); } catch (x) { return {}; } };
         document.addEventListener('wsta:scan-now', () => scheduleScan(0));
         document.addEventListener('wsta:open-panel', () => { if (ui.panel) ui.panel.classList.add('wsta-open'); });
+        document.addEventListener('wsta:close-panel', () => closePanel());
         document.addEventListener('wsta:hold-open', (e) => { holdOpen = !!read(e).on; });
     }
 
@@ -231,7 +232,7 @@
         try {
             results = await scan();
             render();
-            emit('scanned', { groups: results.map((r) => ({ ids: r.ids, status: r.status, info: !!r.info, revert: !!r.revert })) });
+            emit('scanned', { groups: results.map((r) => ({ ids: r.ids, status: r.status, info: !!r.info, revert: !!r.revert, chg: r.chg || [] })) });
         } catch (e) {
             console.error(LOG, 'scan failed', e);
         } finally {
@@ -589,6 +590,7 @@
             res.perSegment = revert;
             res.turnFixes = [];
             res.revert = true;
+            res.chg = ['rev'];
             res.summary = (ids.length > 1 ? ids.length + ' segments · ' : '') + 'Revert: Street · Lock: L1 (no immediate left | left)';
             res.status = 'fix';
             return res;
@@ -748,6 +750,14 @@
         }
         if (res.perSegment.some((p) => p.changes.routingRoadType !== undefined)) parts.push(targetRoute === targetType ? 'Routing: remove +1' : 'Routing: +1 to ' + typeName(targetRoute));
         if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) parts.push('Speed limit: ' + Math.round(res.speedLimit / 1.609344) + ' mph');
+        // Short tokens for the Queue list: type:<abbr>, lock, rt:+1 / rt:-1, sl:<mph>, turn
+        const abbr = { 1: 'St', 2: 'PS', 4: 'Rp', 6: 'MH', 7: 'mH' };
+        res.chg = [];
+        if (res.perSegment.some((p) => p.changes.roadType !== undefined)) res.chg.push('type:' + (abbr[targetType] || '?'));
+        if (res.perSegment.some((p) => p.changes.lockRank !== undefined)) res.chg.push('lock');
+        if (res.perSegment.some((p) => p.changes.routingRoadType !== undefined)) res.chg.push(targetRoute === targetType ? 'rt:-1' : 'rt:+1');
+        if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) res.chg.push('sl:' + Math.round(res.speedLimit / 1.609344));
+        if (turnFixes.length) res.chg.push('turn');
         for (const f of turnFixes) parts.push(f.label);
         if (!leftLeft) parts.push('no left | left, type not changed');
         // Not fixable by the script: shown so it is not forgotten.
@@ -1006,7 +1016,7 @@
         const actions = el('div', 'wsta-actions');
         ui.allBtn = el('button', null, 'All');
         ui.noneBtn = el('button', null, 'None');
-        ui.applyBtn = el('button', 'wsta-primary', 'Apply checked');
+        ui.applyBtn = el('button', 'wsta-primary', 'Apply');
         for (const b of [ui.allBtn, ui.noneBtn, ui.applyBtn]) b.type = 'button';
         actions.append(ui.allBtn, ui.noneBtn, ui.applyBtn);
         const opts = el('label', 'wsta-opts');
@@ -1135,7 +1145,7 @@
 
     function updateApplyButton() {
         const n = results.filter(picked).length;
-        ui.applyBtn.textContent = 'Apply checked (' + n + ')';
+        ui.applyBtn.textContent = 'Apply';
         ui.applyBtn.disabled = applying || n === 0;
     }
 
@@ -1200,7 +1210,7 @@
                 box.disabled = true;
             }
             const link = el('a', null, r.ids.length > 1 ? r.ids[0] + ' +' + (r.ids.length - 1) : String(r.ids[0]));
-            link.title = r.ids.length > 1 ? 'Show and select all ' + r.ids.length + ' segments of this turnaround' : 'Show and select this segment';
+            link.title = r.ids.length > 1 ? 'Show and select all ' + r.ids.length + ' segments of this turnaround (right-click to copy)' : 'Show and select this segment (right-click to copy the number)';
             link.addEventListener('click', () => {
                 activeKey = r.key;
                 for (const x of ui.list.querySelectorAll('.wsta-row')) x.classList.remove('wsta-active');
@@ -1208,6 +1218,14 @@
                 showOnMap(r.ids);
             });
             const text = el('span', 'wsta-note', r.status === 'fix' ? r.summary : (r.info ? 'Left alone: ' : 'Review: ') + r.note);
+            link.addEventListener('contextmenu', (ev) => {   // right-click the number to copy it
+                ev.preventDefault();
+                const txt = r.ids.join(', ');
+                const done = () => { link.title = 'Copied ' + txt; note.text = 'Copied ' + txt; note.until = Date.now() + 2500; renderTitles(); };
+                if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, () => {});
+                else { const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); done(); } catch (x) { /* ignore */ } t.remove(); }
+            });
+            row.dataset.ids = r.ids.join(',');
             row.append(box, link, text);
             row.addEventListener('mouseenter', () => hoverStart(r));
             row.addEventListener('mouseleave', hoverStop);
