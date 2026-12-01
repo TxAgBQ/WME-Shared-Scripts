@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.11.30.14
+// @version      2026.11.30.15
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -664,6 +664,7 @@
         let turnAmbiguous = false;
         if (!hasUTurn && entryTurns.length === 1) turnFixes.push({ turnId: entryTurns[0].id, fromSegmentId: entryTurns[0].fromSegmentId, opCode: CFG.uTurnOpCode, label: 'Turn: U-turn' });
         else if (!hasUTurn && entryTurns.length > 1) turnAmbiguous = true;
+        const oneWay = members.every((m) => m.isAtoB !== m.isBtoA);
         res.turnFixes = turnFixes;
 
         // Speed limit: if the segment feeding the turnaround and the segment it exits onto have the same speed
