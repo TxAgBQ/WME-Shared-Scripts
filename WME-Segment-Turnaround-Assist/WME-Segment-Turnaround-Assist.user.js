@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.11.30.13
+// @version      2026.11.30.14
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -229,7 +229,7 @@
         if (scanning) { dirty = true; return; }
         scanning = true;
         try {
-            results = await scan();
+            results = (await scan()).filter((r) => !r.quiet);
             render();
             emit('scanned', { groups: results.map((r) => ({ ids: r.ids, status: r.status, info: !!r.info, revert: !!r.revert, chg: r.chg || [] })) });
         } catch (e) {
@@ -747,6 +747,7 @@
             if (!allowed) return review(res, 'You cannot edit segment ' + p.id + ' (' + res.summary + ' needed).');
         }
 
+        if (unnamedOnly.length && !force && res.perSegment.length) { res.quiet = true; res.status = 'review'; return res; }   // only unnamed connectors at one end: not worth a warning, left out of the list
         if (override && !force && res.perSegment.length) {
             const found = [...allTypes].map(typeName).join(' / ');
             res.status = 'review';
