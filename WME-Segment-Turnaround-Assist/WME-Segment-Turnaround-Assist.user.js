@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.01.15
+// @version      2026.12.01.16
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -584,7 +584,7 @@
         const usable = primaryOnly ? neighbors : neighbors.filter((n) => CFG.typeOrder.includes(n.roadType));
         // Ends that disagree (a Minor/Major Hwy at one end, a Primary Street at the other) make this act like an at grade
         // connector, not a turnaround: the lowest type wins (the Primary Street) and no left | left is needed for it.
-        const agc = !primaryOnly && usable.length > 0 && psEndSegs.length > 0;
+        let agc = !primaryOnly && usable.length > 0 && psEndSegs.length > 0;
         if (agc) usable.push(...psEndSegs);
         if (!usable.length) {
             return review(res, 'No ramp or highway at either end');
@@ -594,7 +594,7 @@
         const override = noNamedEnd;   // an end with nothing usable is fine as long as the other end has a Ramp/Minor/Major to copy
         const types = new Set(usable.map((n) => n.roadType));
         // Lowest type among the usable neighbors at both ends.
-        const targetType = primaryOnly ? CFG.primaryStreetType : (agc ? [CFG.rampType, CFG.primaryStreetType, 7, 6] : CFG.typeOrder).find((t) => types.has(t));
+        let targetType = primaryOnly ? CFG.primaryStreetType : (agc ? [CFG.rampType, CFG.primaryStreetType, 7, 6] : CFG.typeOrder).find((t) => types.has(t));
 
         // Left | left check: the type only has to match the frontage road when Waze could otherwise route a
         // left, then a left, instead of using the turnaround.
@@ -607,6 +607,16 @@
             for (const t of await sdk.DataModel.Turns.getTurnsFromSegment({ segmentId: m.id })) {
                 if (t.isAllowed && !idSet.has(t.toSegmentId)) exitSet.add(t.toSegmentId);
             }
+        }
+        // Every segment that feeds the turnaround and every segment it exits onto is a Ramp: it is a ramp connector, so it stays a
+        // Ramp whatever frontage road is at the ends (the ramps decide, not the road they branch from). No left | left needed.
+        if (feederSet.size && exitSet.size) {
+            let allRamps = true;
+            for (const sid of [...feederSet, ...exitSet]) {
+                const o = await sdk.DataModel.Segments.getById({ segmentId: sid });
+                if (!o || o.roadType !== CFG.rampType) { allRamps = false; break; }
+            }
+            if (allRamps) { targetType = CFG.rampType; agc = true; }
         }
         const leftLeft = feederSet.size && exitSet.size ? await findLeftLeft(feederSet, exitSet, idSet) : false;
         // Mixed road types at the two ends (for example Minor Hwy / Ramp) are no longer a review: the lowest type wins, as set in typeOrder.

@@ -14,7 +14,7 @@ A turnaround needs fixing when any of these differ from what it should be:
 
 | Property | Rule |
 | --- | --- |
-| Road type | Only changed when a **left | left** is possible (see below). Copied from the frontage road. Only Ramp, Minor Highway and Major Highway count. If the two ends differ, the lowest type wins (Ramp, then Minor Hwy, then Major Hwy). A Primary Street at one end and a Minor or Major Highway at the other counts as an at-grade connector: it stays a Primary Street and needs no left | left. A ramp that branches off the frontage road does not decide the type when a Minor or Major Highway (named or unnamed) is also at that end. |
+| Road type | Only changed when a **left | left** is possible (see below). Copied from the frontage road. Only Ramp, Minor Highway and Major Highway count. If the two ends differ, the lowest type wins (Ramp, then Minor Hwy, then Major Hwy). A Primary Street at one end and a Minor or Major Highway at the other counts as an at-grade connector: it stays a Primary Street and needs no left | left. A ramp that branches off the frontage road does not decide the type when a Minor or Major Highway (named or unnamed) is also at that end, unless every segment that feeds the turnaround and every segment it exits onto is a Ramp, in which case it stays a Ramp. |
 | Lock | Raised to L5, or to your own maximum rank if that is lower. It never lowers a lock. |
 | Routing (+1) | A turnaround that becomes a Minor Highway gets +1 to Major Highway only when the Minor Highway segments feeding it all have +1 **and** the first left of its left | left turns onto a Major Highway. Otherwise it should have no +1, and an existing +1 is offered for removal as a normal fix (the SDK cannot clear it, so routing is set equal to the road's own type). Other turnaround types copy the frontage's +1 when every named frontage segment shares the same one. |
 | Speed limit | If every inbound segment and every outbound segment of a one-way turnaround has the same speed limit (in the direction of travel), the turnaround gets that exact limit. If they differ, or any has none, it is left alone. |
@@ -84,6 +84,7 @@ Edit those to match your area's conventions. The type names and ranking are in t
 
 ## Changelog
 
+- 2026.12.01.16: When every segment feeding a turnaround and every segment it exits onto is a Ramp, it stays a Ramp, whatever frontage road is at its ends. No left | left is needed for this.
 - 2026.12.01.15: A "remove +1" change is drawn as the +1 inside a red no sign.
 - 2026.12.01.14: A companion script can ask the panel to apply just one turnaround.
 - 2026.12.01.13: The scan event sent to companion scripts also carries each turnaround's current and wanted state.
