@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.01.21
+// @version      2026.12.01.22
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -274,6 +274,7 @@
 
     async function runScan() {
         scanQueued = false;
+        if (applying) return;               // the list stays as you ticked it while changes are being applied (one rescan follows when it is done)
         if (scanning) { dirty = true; return; }
         scanning = true; paintDone();
         try {
@@ -998,6 +999,9 @@
             } catch (e) {
                 problems.push(row.key + ': ' + (e && e.message ? e.message : e));
             }
+            try {   // setting a turn zooms in; go back to the view you were in so the next row sees everything that was loaded
+                if ((await sdk.Map.getZoomLevel()) !== view.zoom) { await sdk.Map.setZoomLevel({ zoomLevel: view.zoom }); await sdk.Map.setMapCenter({ lonLat: view.center }); await sleep(500); }
+            } catch (e) { /* the final restore below tries again */ }
         }
         applying = false;
         try { // setting a turn may have zoomed in; put the view back

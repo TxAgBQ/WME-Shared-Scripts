@@ -88,6 +88,7 @@ Edit those to match your area's conventions. The type names and ranking are in t
 - 2026.12.01.19: A turnaround that exits onto a connector (a ramp, or a non-Street segment named "to ...", as in a diverging diamond) acts like an at grade connector: type, +1, speed limit and lock stay as they are and it is never offered back as a Street.
 - 2026.12.01.20: The left | left search now follows up to 16 segments (was 10), so routes through junction boxes cut into many short pieces are found and no longer wrongly offered back as a Street.
 - 2026.12.01.21: The left | left search accepts a cross street up to 500 m between the two lefts (was 300 m), so long blocks are no longer wrongly offered back as a Street.
+- 2026.12.01.22: While changes are being applied the list is no longer redrawn (so your ticks stay as they were), and the map goes back to your zoom and position after each row that needed a U-turn set.
 - 2026.12.01.17: The lock level is shown as a small coloured chip (L1 to L6) instead of text.
 - 2026.12.01.16: When every segment feeding a turnaround and every segment it exits onto is a Ramp, it stays a Ramp, whatever frontage road is at its ends. No left | left is needed for this.
 - 2026.12.01.15: A "remove +1" change is drawn as the +1 inside a red no sign.
