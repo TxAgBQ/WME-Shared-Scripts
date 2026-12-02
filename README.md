@@ -9,6 +9,7 @@ Userscripts for the Waze Map Editor (WME) by TxAgBQ. They are meant for both pro
 | [WME Segment Turnaround Assist](WME-Segment-Turnaround-Assist/) ([Greasy Fork](https://greasyfork.org/en/scripts/604417-wme-segment-turnaround-assist)) | Finds Texas "Turnaround" segments and matches road type, lock and routing to the frontage road. You review and save. |
 | [WME Segment Capitalization Assist](WME-Segment-Capitalization-Assist/) ([Greasy Fork](https://greasyfork.org/en/scripts/608146-wme-segment-capitalization-assist)) | Keeps FM, US, SH style street names capitalized as typed, primary and alternate, instead of WME changing them to Fm, Us, Sh. |
 | [WME URComments-Enhanced Patch](WME-URComments-Enhanced-Patch/) | Temporary unofficial fix so URC-E can find the UR comment box again after a WME beta update. Page fix only, so it does not use the WME SDK. Tested in beta only. |
+| [WME Place Clone Assist](WME-Place-Clone-Assist/) | Clones a Google place into a new Waze place. You click the pin spot and Entry Point, then review and save. US, English WME, needs WME Place Harmonizer. |
 
 This repository holds released versions only. Scripts are tested before they are copied here.
 
