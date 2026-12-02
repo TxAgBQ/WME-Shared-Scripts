@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.01.22
+// @version      2026.12.02.15
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -97,6 +97,63 @@
     };
 
     const typeName = (t) => CFG.typeNames[t] || ('type ' + t);
+
+    // The U-turn instruction a turnaround's single enabled entry turn should carry (a Ramp type turnaround, for example, must not
+    // be left on "Waze selected", which can say "exit left"). Returns [] when it has one already, or when the entry is unclear.
+    async function uTurnFixesFor(members, idSet, namedIds) {
+        const entry = [];
+        for (const m of members) {
+            for (const t of await sdk.DataModel.Turns.getTurnsToSegment({ segmentId: m.id })) {
+                if (idSet.has(t.fromSegmentId) || !t.isAllowed || !namedIds.has(t.fromSegmentId)) continue;
+                const feeder = await sdk.DataModel.Segments.getById({ segmentId: t.fromSegmentId });
+                const shared = feeder && [m.fromNodeId, m.toNodeId].find((n) => n === feeder.fromNodeId || n === feeder.toNodeId);
+                const legal = (m.isAtoB && m.isBtoA) || (m.isAtoB && shared === m.fromNodeId) || (m.isBtoA && shared === m.toNodeId);
+                if (legal) entry.push(t);
+            }
+        }
+        if (entry.some((t) => t.instructionOpCode === CFG.uTurnOpCode) || entry.length !== 1) return [];
+        return [{ turnId: entry[0].id, fromSegmentId: entry[0].fromSegmentId, opCode: CFG.uTurnOpCode, label: 'Turn: U-turn' }];
+    }
+
+    // ---------- history: how a turnaround looked before the review began ----------
+    // Leadership only wants turnarounds changed when a left | left follows them. Anything mapped some other way for ages is left
+    // alone. Anything an editor changed on or after this date (guidance came out a few days after 1 Nov 2026) and that has no
+    // left | left can be put back the way it was on that date.
+    const STD_LOCK = { 1: 0, 2: 1 };   // lock ranks (zero-based): Street L1, Primary Street L2
+    let meName = '';
+    const HIST_CUTOFF = Date.UTC(2026, 10, 1);
+    const histCache = new Map();
+    async function sinceCutoff(segId) {
+        const hit = histCache.get(segId);
+        if (hit && Date.now() - hit.at < 300000) return hit.v;
+        let v = null;
+        try {
+            const r = await fetch('/Descartes/app/ElementHistory?objectID=' + segId + '&objectType=segment', { credentials: 'include' });
+            if (r.ok) {
+                const j = await r.json();
+                const users = {};
+                ((j.users && j.users.objects) || []).forEach((u) => { users[u.id] = u.userName; });
+                const txs = ((j.transactions && j.transactions.objects) || []).filter((t) => t.date >= HIST_CUTOFF).sort((a, b) => a.date - b.date);
+                const base = {}, last = {};
+                for (const t of txs) {
+                    for (const o of (t.objects || [])) {
+                        if (String(o.objectID) !== String(segId) || !o.oldValue || !o.newValue) continue;
+                        for (const [k, f] of [['roadType', 'type'], ['lockRank', 'lock'], ['routingRoadType', 'route']]) {
+                            if ((o.oldValue[k] ?? null) !== (o.newValue[k] ?? null)) last[f] = users[t.userID] || '?';   // who touched this field most recently
+                            if (!(f in base) && (o.oldValue[k] ?? null) !== (o.newValue[k] ?? null)) {
+                                base[f] = o.oldValue[k] ?? null;
+                                if (!base.by) { base.by = users[t.userID] || '?'; base.on = new Date(t.date).toISOString().slice(0, 10); }
+                            }
+                        }
+                    }
+                }
+                // Every editor's change counts, yours too: a change of yours since 1 Nov is not assumed to be right.
+                v = ('type' in base || 'lock' in base || 'route' in base) ? base : null;
+            }
+        } catch (e) { v = null; }
+        histCache.set(segId, { at: Date.now(), v });
+        return v;
+    }
     // Road type as a small coloured pill, like WME's own road type picker
     const PILLS = { 1: ['St', '#fffdf0', '#c9c6a8'], 2: ['PS', '#f0e24b'], 3: ['Fwy', '#c279d1'], 4: ['Rmp', '#a9b8aa'], 6: ['MH', '#36a8d4'], 7: ['mH', '#6bc48e'], 17: ['PR', '#b9b26c'], 18: ['RR', '#d02a2a', null, '#fff'], 20: ['PLR', '#a8a8a8'] };
     function slot(content, cls) {
@@ -398,6 +455,7 @@
 
         const me = await sdk.State.getUserInfo();
         userRank = me && typeof me.rank === 'number' ? me.rank : 0;
+        meName = me && me.userName ? String(me.userName) : meName;
 
         const ext = await visibleBox();
         const segments = await sdk.DataModel.Segments.getAll();
@@ -644,27 +702,55 @@
         // The search ran and found no immediate left | left: leadership says these turnarounds are not to be touched,
         // so nothing at all is changed (not even the U-turn prompt). The row is only listed so it is not a surprise.
         if (!agc && feederSet.size && exitSet.size && !leftLeft) {
-            // If it was already upgraded (Primary Street/Ramp/Minor/Major type, or locked above L1), offer to put it back
-            // to Street at L1. That is only ever done when the user ticks the row's box (an override row).
-            const upgradedTypes = [...CFG.typeOrder, CFG.primaryStreetType];
+            // Only turnarounds an editor changed since 1 Nov 2026 are offered back, and only to how they were on that date.
+            // One mapped some other way "forever" is left alone. Only done when the user ticks the row's box (an override row).
             const revert = [];
+            let first = null;
             for (const seg of members) {
+                const b = await sinceCutoff(seg.id);
+                if (!b) continue;
                 const changes = {};
-                if (upgradedTypes.includes(seg.roadType)) changes.roadType = CFG.streetType;
-                if (seg.lockRank > 0) changes.lockRank = 0;
-                if (Object.keys(changes).length) revert.push({ id: seg.id, changes });
+                if ('type' in b && b.type !== null && b.type !== seg.roadType) changes.roadType = b.type;
+                const t = changes.roadType !== undefined ? changes.roadType : seg.roadType;
+                // Lock: Street is always L1 and Primary Street L2 (project standard), whatever the 1 Nov lock was; other types go back to their 1 Nov lock
+                let lockWant = 'lock' in b && b.lock !== null ? b.lock : undefined;
+                if (STD_LOCK[t] !== undefined && (changes.roadType !== undefined || lockWant !== undefined)) lockWant = STD_LOCK[t];
+                if (lockWant !== undefined && lockWant !== seg.lockRank) changes.lockRank = lockWant;
+                // Routing only follows the road type when it is empty (null). Send it only when it truly has to change:
+                // WME refuses a routing type that does not match the segment while the type is changing with it.
+                const eff = seg.routingRoadType ?? t;
+                const wantRoute = 'route' in b ? (b.route ?? t) : eff;
+                if (wantRoute !== eff) changes.routingRoadType = wantRoute;
+                if (Object.keys(changes).length) { revert.push({ id: seg.id, changes }); if (!first) first = { b, changes }; }
+            }
+            // Going back to (or already) a Ramp: its entry turn must carry a U-turn instruction
+            const endsRamp = members.every((m) => { const p = revert.find((x) => x.id === m.id); return (p && p.changes.roadType !== undefined ? p.changes.roadType : m.roadType) === CFG.rampType; });
+            const uFix = endsRamp ? await uTurnFixesFor(members, idSet, namedIds) : [];
+            if (!revert.length && uFix.length) {
+                for (const m of members) if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: m.id }))) return review(res, "Can't edit (locked or outside area)");
+                res.perSegment = [];
+                res.turnFixes = uFix;
+                res.chg = ['turn'];
+                res.want = [{ k: 'turn', v: 'Turn: U-turn' }];
+                res.summary = (ids.length > 1 ? ids.length + ' segments · ' : '') + 'Ramp turnaround: Turn: U-turn';
+                res.status = 'fix';
+                return res;
             }
             if (!revert.length) {
                 res.info = true; // nothing to do and nothing wrong: listed, but it does not count or turn the icon red
                 res.noChange = true;
-                return review(res, 'No change (no left | left)');
+                return review(res, 'Outside the project scope due to no left | left\nLeft as is');
             }
+            const backText = (first.changes.roadType !== undefined ? ' to ' + typeName(first.changes.roadType) : '') + (first.changes.lockRank !== undefined ? ', L' + (first.changes.lockRank + 1) : '');
             if (!force) {
                 res.status = 'review';
                 res.overridable = true;
                 res.revert = true;
-                res.note = 'No left | left. Put back to Street, L1?';
-                res.want = [{ k: 'type', v: CFG.streetType }, { k: 'lock', v: 'L1' }];
+                res.note = 'Outside the project scope due to no left | left\nChanged ' + first.b.on + ' by ' + first.b.by + '\nRevert to prior configuration';
+                res.want = [];
+                if (first.changes.roadType !== undefined) res.want.push({ k: 'type', v: first.changes.roadType });
+                if (first.changes.lockRank !== undefined) res.want.push({ k: 'lock', v: 'L' + (first.changes.lockRank + 1) });
+                for (const f of uFix) res.want.push({ k: 'turn', v: f.label });
                 res.reason = 'No left | left';
                 return res;
             }
@@ -672,10 +758,10 @@
                 if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: p.id }))) return review(res, "Can't edit (locked or outside area)");
             }
             res.perSegment = revert;
-            res.turnFixes = [];
+            res.turnFixes = uFix;
             res.revert = true;
-            res.chg = ['rev'];
-            res.summary = (ids.length > 1 ? ids.length + ' segments · ' : '') + 'Revert: Street · Lock: L1 (no immediate left | left)';
+            res.chg = uFix.length ? ['rev', 'turn'] : ['rev'];
+            res.summary = (ids.length > 1 ? ids.length + ' segments · ' : '') + 'Revert:' + backText + ' as of 1 Nov (no immediate left | left)';
             res.status = 'fix';
             return res;
         }
@@ -810,7 +896,7 @@
 
         if (!res.perSegment.length && !turnFixes.length) {
             const turnIssues = [];
-            if (!leftLeft && !agc) turnIssues.push('No left | left, nothing to change');
+            if (!leftLeft && !agc) turnIssues.push('Outside the project scope due to no left | left\nLeft as is');
             if (turnBlocked) turnIssues.push('Entry turn not enabled');
             if (turnAmbiguous) turnIssues.push('Several entry turns, none U-turn. Set by hand');
             if (turnIssues.length) return review(res, turnIssues.join(' '));
@@ -1048,6 +1134,7 @@
       box-sizing:border-box;background:#d93025;color:#fff;font-size:10px;font-weight:700;line-height:16px;
       text-align:center;display:none}
     .wsta-badge.wsta-on{display:block}
+    .wsta-badge.wsta-good{background:#1a7f37}
     .wsta-min{border:0;background:none;cursor:pointer;font-size:18px;line-height:1;color:#666;padding:2px 6px}
     .wsta-fab{position:relative;width:40px;height:40px;border-radius:50%;background:#fff;color:#6b7280;
       box-shadow:0 2px 6px rgba(0,0,0,.3);display:none;align-items:center;justify-content:center;cursor:pointer}
@@ -1060,13 +1147,23 @@
       border:1px solid #dadce0;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.35);padding:8px;cursor:default}
     .wsta-panel.wsta-open{display:block}
     .wsta-summary{font-weight:600;margin-bottom:6px}
-    .wsta-opts{display:block;margin-top:8px;cursor:pointer;user-select:none}
+    .wsta-opts{display:block;cursor:pointer;user-select:none;white-space:nowrap}
+    .wsta-summary{padding-right:26px}
+    .wsta-gear{position:absolute;top:6px;right:6px;width:22px;height:22px;padding:0;border:0;background:none;color:#666;cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center}
+    .wsta-gear:hover{background:#eef1f3}
+    .wsta-gear:active{box-shadow:inset 0 2px 4px rgba(0,0,0,.25);transform:translateY(1px)}
+    .wsta-setbox{display:none;position:absolute;top:30px;right:6px;z-index:2;background:#fff;border:1px solid #dadce0;border-radius:6px;box-shadow:0 3px 10px rgba(0,0,0,.3);padding:6px 10px}
+    .wsta-setbox.wsta-open{display:block}
     .wsta-list{max-height:42vh;overflow:auto;border-top:1px solid #e3e8ec}
     .wsta-row{display:flex;gap:6px;align-items:flex-start;padding:5px 2px;border-bottom:1px solid #eef1f3}
     .wsta-row input{margin-top:2px}
     .wsta-row.wsta-active{background:#e8f0fe;box-shadow:inset 3px 0 0 #1a73e8}
     .wsta-row a{color:#0b66c3;cursor:pointer;text-decoration:underline;white-space:nowrap;flex:none;width:92px;overflow:hidden;text-overflow:ellipsis}
-    .wsta-note{color:#8a5b00}
+    .wsta-note{color:#8a5b00;white-space:pre-line}
+    .wsta-green{white-space:pre-line}
+    .wsta-why{color:#8a5b00;margin-top:1px}
+    .wsta-why2{color:#8a5b00;font-size:10px;line-height:1.25}
+    .wsta-green .wsta-why,.wsta-green .wsta-why2{color:#1a7f37}
     .wsta-text{flex:1;min-width:0}
     .wsta-state{display:flex;align-items:center;flex-wrap:wrap;color:#000;font-weight:600}
     .wsta-slot{display:inline-block;white-space:nowrap;flex:none;box-sizing:border-box;overflow:visible}
@@ -1140,7 +1237,15 @@
             store.set('updateSL', updateSL);
             scheduleScan(0);
         });
-        ui.panel.append(ui.summary, ui.list, opts, actions);
+        // Settings gear at the top right of the panel: opens a small box with the one setting
+        ui.gear = el('button', 'wsta-gear');
+        ui.gear.type = 'button';
+        ui.gear.title = 'Settings';
+        ui.gear.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
+        ui.setBox = el('div', 'wsta-setbox');
+        ui.setBox.append(opts);
+        ui.gear.addEventListener('click', () => ui.setBox.classList.toggle('wsta-open'));
+        ui.panel.append(ui.gear, ui.setBox, ui.summary, ui.list, actions);
 
         ui.bar.append(ui.grip, ui.status, ui.minBtn, ui.panel);
         document.body.appendChild(ui.bar);
@@ -1266,7 +1371,7 @@
         let base;
         if (fix) base = fix + ' turnaround(s) need fixing' + (rev ? ' and ' + rev + ' to check' : '') + '. Click to review.';
         else if (rev) base = rev + ' turnaround(s) to check. Click to open.';
-        else base = 'No turnaround segments need changing in view.';
+        else base = 'No turnaround segments need changing in view.' + (results.filter((r) => r.status === 'ok').length ? ' ' + results.filter((r) => r.status === 'ok').length + ' already match.' : '');
         const text = (note.text && Date.now() < note.until) ? note.text + ' | ' + base : base;
         ui.status.title = text;
         ui.fab.title = text;
@@ -1283,10 +1388,12 @@
         const infoRows = rev.filter((r) => r.info);
         const check = rev.length - infoRows.length;
         const total = fix.length + check;
-        const badgeText = total ? String(total) : '';
+        // Nothing to fix or check: the number is how many are confirmed good (green badge) instead.
+        const badgeText = total ? String(total) : (ok.length ? String(ok.length) : '');
         for (const b of [ui.badge, ui.fabBadge]) {
             b.textContent = badgeText;
             b.classList.toggle('wsta-on', badgeText !== '');
+            b.classList.toggle('wsta-good', !total && ok.length > 0);
         }
         for (const b of [ui.status, ui.fab]) {
             b.classList.toggle('red', fix.length > 0);                   // known wrong, fix it
@@ -1353,11 +1460,15 @@
             } else if (r.want && r.want.length) {                          // review row that shows what ticking the box would do
                 const by = (k) => r.want.find((w) => w.k === k);
                 want.append(slot(by('type') ? typePill(by('type').v) : '', 'wsta-s-type'), slot('', 'wsta-s-plus'), slot('', 'wsta-s-sl'), slot(by('lock') ? lockChip(by('lock').v) : '', 'wsta-s-lock'));
-                if (r.reason) want.append(el('span', 'wsta-turn', r.reason));
+                if (r.reason && !String(r.note || '').includes('\n')) want.append(el('span', 'wsta-turn', r.reason));
             } else {
                 want.textContent = r.note;
             }
+            // Multi-line explanations: every line but the last is small (why, who changed it), the last is the recommendation
+            const whyLines = (note) => { const ls = String(note).split('\n'); return [...ls.slice(0, -1).map((l) => el('div', 'wsta-why2', l)), el('div', 'wsta-why', ls[ls.length - 1])]; };
+            if (r.noChange && String(r.note || '').includes('\n')) { want.textContent = ''; want.style.display = 'block'; want.append(...whyLines(r.note)); }
             text.append(want);
+            if (r.status === 'review' && !r.noChange && r.want && r.want.length && String(r.note || '').includes('\n')) text.append(...whyLines(r.note));   // 'No left | left', then why it is left or put back, then who changed it
             link.addEventListener('contextmenu', (ev) => {   // right-click the number to copy it
                 ev.preventDefault();
                 const txt = r.ids.join(', ');

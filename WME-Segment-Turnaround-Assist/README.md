@@ -28,12 +28,12 @@ A turnaround should match the frontage road's type only when Waze could otherwis
 
 - **Left | left found, one road type at the ends:** type, lock, routing and speed limit are applied as described above.
 - **Left | left found, mixed road types:** the row is flagged for review and nothing is changed.
-- **No immediate left | left:** nothing is changed, not even the U-turn prompt. The row is listed as "Left alone" and does not count on the icon.
-- **No immediate left | left, but it is already upgraded** (Primary Street, Ramp, Minor or Major Highway, or locked above L1): the row offers to put it back to Street at L1. Its box is unchecked, and **All** skips it, so it only happens when you tick that row yourself. Routing and speed limit are not touched.
+- **No immediate left | left:** the turnaround is outside the project scope. Nothing is changed unless an editor changed its road type or lock on or after 1 Nov 2026 (any editor, yourself included). A segment mapped some other way for longer is left as is: the row says "Outside the project scope due to no left | left, Left as is", and it does not count on the icon.
+- **No immediate left | left, but it was changed on or after 1 Nov 2026:** the row shows who changed it and when, and offers **Revert to prior configuration**: the road type it had on 1 Nov, and the project's standard lock for that type (Street L1, Primary Street L2; other types go back to their 1 Nov lock). Its box is unchecked, and **All** skips it, so it only happens when you tick that row yourself. A Ramp put back this way also gets the U-turn on its entry turn. A Ramp turnaround that is already right but has no U-turn on its entry turn is offered just the U-turn fix. The history is read from WME's own element history for each segment.
 
 ### Speed limit
 
-The **Update speed limits** checkbox in the list panel turns the speed limit update on or off (on by default).
+The **Update speed limits** checkbox under the settings gear at the top right of the list panel turns the speed limit update on or off (on by default).
 
 ### The U-turn voice prompt
 
@@ -51,7 +51,7 @@ These are listed but not applied unless noted:
 
 ## Using it
 
-1. Install the script (see below) and open WME. A round icon appears in a small card at the top of the map. It turns red (and pulses) when something is known to be wrong and ready to fix, and amber when nothing is but something is worth a look (rows you can tick to apply, or that need a hand check). The number adds both kinds together. Rows that are only "left alone" are listed but do not count or colour the icon.
+1. Install the script (see below) and open WME. A round icon appears in a small card at the top of the map. It turns red (and pulses) when something is known to be wrong and ready to fix, and amber when nothing is but something is worth a look (rows you can tick to apply, or that need a hand check). The number adds both kinds together. Rows that are only "left alone" are listed but do not count or colour the icon. When everything is fine the icon is green and shows a green number: how many turnarounds in view are confirmed good.
 2. Click the icon to open the list. Click a segment ID to select it and center it on the map.
 3. Uncheck anything you don't want, then click **Apply checked**. Use **All** and **None** to change the selection quickly.
 4. Save in WME as you normally do.
@@ -84,6 +84,12 @@ Edit those to match your area's conventions. The type names and ranking are in t
 
 ## Changelog
 
+- 2026.12.02.14 and .15: no change in behavior from .13 (an experiment was added and taken back out).
+- 2026.12.02.13: A revert puts a Street back at L1 and a Primary Street at L2, whatever the lock was on 1 Nov. Other types go back to their 1 Nov lock.
+- 2026.12.02.11 and .12: every editor's change since 1 Nov counts, the signed-in editor's own included (no net change).
+- 2026.12.02.10: The note on a revert row has three lines: "Outside the project scope due to no left | left" and "Changed <date> by <editor>" in small text, then "Revert to prior configuration" in larger text. The Update speed limits checkbox moved under a settings gear at the top right of the panel.
+- 2026.12.02.09: Fixes Apply doing nothing on some reverts. Routing is only sent when it really has to change, because WME refuses a routing type that does not match a type that is changing with it.
+- 2026.12.02.01 to .08: A turnaround with no immediate left | left is outside the project scope: left as is, unless an editor changed its type or lock on or after 1 Nov 2026, then a tick-to-apply row offers to put it back as it was (read from the segment's history). A Ramp turnaround gets the U-turn on its entry turn when it is missing. The icon shows a green number for the turnarounds in view that are confirmed good. The panel's wording says why a turnaround is outside the project scope.
 - 2026.12.01.18: A turnaround that is a Ramp gets no speed limit: an existing one is offered for clearing and none is copied. If WME refuses to clear it, the other changes still apply.
 - 2026.12.01.19: A turnaround that exits onto a connector (a ramp, or a non-Street segment named "to ...", as in a diverging diamond) acts like an at grade connector: type, +1, speed limit and lock stay as they are and it is never offered back as a Street.
 - 2026.12.01.20: The left | left search now follows up to 16 segments (was 10), so routes through junction boxes cut into many short pieces are found and no longer wrongly offered back as a Street.
