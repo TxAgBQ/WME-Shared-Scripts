@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.02.15
+// @version      2026.12.02.16
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -502,6 +502,28 @@
         if (n === undefined) return null;
         return ((leaveBearing(b, n) - arriveBearing(a, n) + 540) % 360) - 180;
     }
+    // A turn through a junction box skips the segments inside the box: WME gives it as one turn from the entry segment to the exit
+    // segment with the inside segments listed in segmentPath. Walk the whole chain so its lefts and its length are counted
+    // (two segments that share no node had no angle, so these routes used to be invisible to the search).
+    async function expandTurn(cur, t, blockedIds, get) {
+        const mids = (t.segmentPath || []).map((p) => (p && typeof p === 'object' ? (p.segmentId ?? p.id) : p));
+        if (mids.some((id) => blockedIds.has(id))) return null;
+        const chain = [cur];
+        for (const id of mids) chain.push(await get(id));
+        chain.push(await get(t.toSegmentId));
+        let cum = 0, off = 0;
+        const lefts = [];   // [distance along the chain, segment the left turns onto]
+        for (let i = 1; i < chain.length; i++) {
+            const a = chain[i - 1], b = chain[i];
+            if (!a || !b || !a.geometry || !b.geometry) return null;
+            const tr = signedTurn(a, b);
+            if (tr === null) return null;
+            cum += tr;
+            if (tr <= CFG.leftLeft.leftMin) lefts.push([off, b.id]);
+            if (i < chain.length - 1) off += segLength(b);
+        }
+        return { cum, off, lefts, mids };
+    }
     async function findLeftLeft(feederIds, exitIds, blockedIds) {
         const L = CFG.leftLeft;
         const cache = new Map();
@@ -527,22 +549,24 @@
                 if (!t.isAllowed || blockedIds.has(t.toSegmentId)) continue;
                 const next = await get(t.toSegmentId);
                 if (!next || !next.geometry) continue;
-                const turn = signedTurn(cur.seg, next);
-                if (turn === null) continue;
-                const cum = cur.cum + turn;
-                // Where along the route this turn happens (end of the segment we are leaving). The distance from the
-                // first left to the last left is the cross street between them; it only grows, so too long = drop it.
-                const isLeft = turn <= L.leftMin;
-                const firstLeft = cur.firstLeft === null && isLeft ? cur.dist : cur.firstLeft;
-                const firstLeftId = cur.firstLeftId === null && isLeft ? next.id : cur.firstLeftId; // the segment the first left turns onto
-                const span = isLeft ? cur.dist - firstLeft : (cur.lastSpan || 0);
+                const ex = await expandTurn(cur.seg, t, blockedIds, get);
+                if (!ex) continue;
+                const cum = cur.cum + ex.cum;
+                // Where along the route the lefts happen (end of the segment we are leaving, plus any segments inside a junction box).
+                // The distance from the first left to the last left is the cross street between them; it only grows, so too long = drop it.
+                let firstLeft = cur.firstLeft, firstLeftId = cur.firstLeftId, span = cur.lastSpan || 0;
+                for (const [off, onto] of ex.lefts) {
+                    const at = cur.dist + off;
+                    if (firstLeft === null) { firstLeft = at; firstLeftId = onto; }   // firstLeftId: the segment the first left turns onto
+                    span = at - firstLeft;
+                }
                 if (span > L.maxCross) continue;
                 // The segment the turnaround exits onto is where the routes meet again, so its own length does not count.
                 if (exitIds.has(next.id)) {
                     if (cum >= L.minTotal && cum <= L.maxTotal) return { firstLeftId };
                     continue;
                 }
-                const dist = cur.dist + segLength(next);
+                const dist = cur.dist + ex.off + segLength(next);
                 if (dist > L.maxMeters) continue;
                 const key = next.id + '|' + Math.round(cum / 20) + '|' + Math.round(span / 50);
                 if (seen.has(key)) continue;
