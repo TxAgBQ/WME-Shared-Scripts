@@ -84,6 +84,7 @@ Edit those to match your area's conventions. The type names and ranking are in t
 
 ## Changelog
 
+- 2026.12.02.17: The left | left search no longer runs out of its visit budget around busy interchanges (it was giving up before reaching a route about 570 m away), so those turnarounds are no longer wrongly shown as having no left | left.
 - 2026.12.02.16: The left | left search follows turns through junction boxes, so routes through a box are no longer missed.
 - 2026.12.02.14 and .15: no change in behavior from .13 (an experiment was added and taken back out).
 - 2026.12.02.13: A revert puts a Street back at L1 and a Primary Street at L2, whatever the lock was on 1 Nov. Other types go back to their 1 Nov lock.
