@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         WME Place Coordinate Assist
+// @name         WME Place Coordinates Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.03.04
+// @version      2026.12.03.06
 // @description  Paste a block of labels and GPS coordinates and see them as pins on the map. Click a pin for a line to the closest road. Display only: nothing is saved and the map is never edited. Built for US locations.
 // @author       TxAgBQ
 // @license      MIT
@@ -12,17 +12,17 @@
 // @exclude      https://www.waze.com/*user/*editor/*
 // @exclude      https://beta.waze.com/*user/*editor/*
 // @grant        none
-// @updateURL    https://raw.githubusercontent.com/TxAgBQ/WME-Shared-Scripts/main/WME-Place-Coordinate-Assist/WME-Place-Coordinate-Assist.user.js
-// @downloadURL  https://raw.githubusercontent.com/TxAgBQ/WME-Shared-Scripts/main/WME-Place-Coordinate-Assist/WME-Place-Coordinate-Assist.user.js
+// @updateURL    https://raw.githubusercontent.com/TxAgBQ/WME-Shared-Scripts/main/WME-Place-Coordinates-Assist/WME-Place-Coordinates-Assist.user.js
+// @downloadURL  https://raw.githubusercontent.com/TxAgBQ/WME-Shared-Scripts/main/WME-Place-Coordinates-Assist/WME-Place-Coordinates-Assist.user.js
 // ==/UserScript==
 
 (function () {
   'use strict';
-  const ID = 'wme-place-coordinate-assist';
-  const NAME = 'WME Place Coordinate Assist';
+  const ID = 'wme-place-coordinates-assist';
+  const NAME = 'WME Place Coordinates Assist';
   const LAYER = ID;
   const LINE_LAYER = ID + '-line';
-  const CHECKBOX = 'Place Coordinate Assist';
+  const CHECKBOX = 'Place Coordinates Assist';
   const COMBINE_PX = 24; // tips closer than this on screen share one pin
   const JUMP_ZOOM = 20;
   const COLORS = { green: '#2e7d32', yellow: '#f9a825', red: '#c62828', grey: '#616161' };
@@ -369,8 +369,12 @@
 
   async function buildTab() {
     const { tabLabel, tabPane } = await sdk.Sidebar.registerScriptTab();
-    tabLabel.textContent = 'Coords';
+    const tabIcon = el('img', 'width:18px;height:24px;display:block;margin:0 auto');
+    tabIcon.src = icon('pin', 'G');
+    tabIcon.alt = NAME;
+    tabLabel.replaceChildren(tabIcon);
     tabLabel.title = NAME;
+    tabPane.style.paddingTop = '14px';
 
     const show = el('label', 'display:flex;align-items:center;gap:6px;margin:6px 0');
     ui.show = el('input', 'margin:0');
@@ -403,7 +407,7 @@
       show, ui.box, row, ui.status, ui.preview, ui.list);
   }
 
-  const GM_VERSION = typeof GM_info !== 'undefined' ? GM_info.script.version : '2026.12.03.04';
+  const GM_VERSION = typeof GM_info !== 'undefined' ? GM_info.script.version : '2026.12.03.06';
 
   async function init() {
     sdk = await window.getWmeSdk({ scriptId: ID, scriptName: NAME, mode: 'async' });

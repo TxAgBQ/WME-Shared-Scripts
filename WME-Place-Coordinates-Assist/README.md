@@ -1,4 +1,4 @@
-# WME Place Coordinate Assist
+# WME Place Coordinates Assist
 
 Paste a block of labels and GPS coordinates into the Waze Map Editor and see them as pins on the map. Handy when a Wazer tells you where their house, barn, gate or venue entrance is.
 
@@ -6,7 +6,7 @@ It only draws on top of the map. It never edits or saves anything.
 
 ## How to use it
 
-1. Open the **Coords** script tab.
+1. Open the script tab with the rainbow G pin.
 2. Paste your text. The preview shows what was read.
 3. Press **Plot pins**.
 
