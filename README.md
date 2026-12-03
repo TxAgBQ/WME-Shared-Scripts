@@ -10,6 +10,7 @@ Userscripts for the Waze Map Editor (WME) by TxAgBQ. They are meant for both pro
 | [WME Segment Capitalization Assist](WME-Segment-Capitalization-Assist/) ([Greasy Fork](https://greasyfork.org/en/scripts/608146-wme-segment-capitalization-assist)) | Keeps FM, US, SH style street names capitalized as typed, primary and alternate, instead of WME changing them to Fm, Us, Sh. |
 | [WME URComments-Enhanced Patch](WME-URComments-Enhanced-Patch/) | Temporary unofficial fix so URC-E can find the UR comment box again after a WME beta update. Page fix only, so it does not use the WME SDK. Tested in beta only. |
 | [WME Place Clone Assist](WME-Place-Clone-Assist/) | Clones a Google place into a new Waze place. You click the pin spot and Entry Point, then review and save. US, English WME, needs WME Place Harmonizer. |
+| [WME Place Coordinate Assist](WME-Place-Coordinate-Assist/) | Plots pasted GPS coordinates as labeled pins, with a line from a clicked pin to the closest road. Display only. US. |
 | [WME UR Reply Time Display](WME-UR-Reply-Time-Display/) ([Greasy Fork](https://greasyfork.org/en/scripts/594457-wme-ur-reply-time-display)) | Adds 12-hour times to UR replies and the day of week to the submitted date, and shows ages in hours up to 96 hr, then days. |
 
 This repository holds released versions only. Scripts are tested before they are copied here.
