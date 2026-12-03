@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.02.17
+// @version      2026.12.02.18
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -295,7 +295,11 @@
         document.addEventListener('wsta:scan-now', () => scheduleScan(0));
         document.addEventListener('wsta:open-panel', () => { if (ui.panel) ui.panel.classList.add('wsta-open'); });
         document.addEventListener('wsta:close-panel', () => closePanel());
-        document.addEventListener('wsta:apply-ids', (e) => { applyChecked((read(e).ids || []).map(String)).catch((x) => console.warn(LOG, 'apply-ids failed', x)); });
+        document.addEventListener('wsta:apply-ids', (e) => {
+            const d = read(e), ids = (d.ids || []).map(String);
+            const mode = ['apply', 'upgrade', 'putback'].includes(d.mode) ? d.mode : undefined;
+            applyChecked(ids, mode).catch((x) => { console.warn(LOG, 'apply-ids failed', x); emit('apply-failed', { ids, note: String((x && x.message) || x) }); });
+        });
         document.addEventListener('wsta:hold-open', (e) => { holdOpen = !!read(e).on; });
     }
 
@@ -725,7 +729,7 @@
         // Mixed road types at the two ends (for example Minor Hwy / Ramp) are no longer a review: the lowest type wins, as set in typeOrder.
         // The search ran and found no immediate left | left: leadership says these turnarounds are not to be touched,
         // so nothing at all is changed (not even the U-turn prompt). The row is only listed so it is not a surprise.
-        if (!agc && feederSet.size && exitSet.size && !leftLeft) {
+        if (force === 'putback' || (force !== 'upgrade' && !agc && feederSet.size && exitSet.size && !leftLeft)) {
             // Only turnarounds an editor changed since 1 Nov 2026 are offered back, and only to how they were on that date.
             // One mapped some other way "forever" is left alone. Only done when the user ticks the row's box (an override row).
             const revert = [];
@@ -750,6 +754,7 @@
             // Going back to (or already) a Ramp: its entry turn must carry a U-turn instruction
             const endsRamp = members.every((m) => { const p = revert.find((x) => x.id === m.id); return (p && p.changes.roadType !== undefined ? p.changes.roadType : m.roadType) === CFG.rampType; });
             const uFix = endsRamp ? await uTurnFixesFor(members, idSet, namedIds) : [];
+            if (!revert.length && !uFix.length && force === 'putback') return review(res, 'The history shows nothing since 1 Nov to put back. Change it by hand');
             if (!revert.length && uFix.length) {
                 for (const m of members) if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: m.id }))) return review(res, "Can't edit (locked or outside area)");
                 res.perSegment = [];
@@ -801,7 +806,11 @@
         const MAJOR = 6;
         let targetRoute = null;
         let copyRoute = false;
-        if (leftLeft && targetType === 7) {
+        const up = force === 'upgrade';               // you chose to upgrade it although there is no left | left
+        if (up && targetType === CFG.streetType) return review(res, 'The roads at its ends give nothing to upgrade to. Change it by hand');
+        if (up && !leftLeft && !agc && targetType === 7) {
+            targetRoute = targetType; copyRoute = true;        // no left | left means no +1
+        } else if (leftLeft && targetType === 7) {
             const feeders = [];
             for (const fid of feederSet) { const f = await sdk.DataModel.Segments.getById({ segmentId: fid }); if (f) feeders.push(f); }
             const minorFeeders = feeders.filter((f) => f.roadType === 7);
@@ -820,7 +829,7 @@
         }
 
         for (const seg of members) {
-            if (!leftLeft && !agc) break; // no left | left: type, lock and routing are left alone (an at grade connector style turnaround skips this)
+            if (!leftLeft && !agc && !up) break; // no left | left: type, lock and routing are left alone (an at grade connector style turnaround skips this)
             const changes = {};
             if (seg.roadType !== targetType) changes.roadType = targetType;
             if (seg.lockRank < lockGoal) changes.lockRank = lockGoal;
@@ -877,7 +886,7 @@
                 res.slClear = true;
             }
         }
-        if (updateSL && leftLeft && oneWay && slFeeders.size && targetType !== CFG.rampType) {
+        if (updateSL && (leftLeft || up) && oneWay && slFeeders.size && targetType !== CFG.rampType) {
             const feederIds = slFeeders;
             const exitIds = new Set();
             for (const m of members) {
@@ -920,7 +929,7 @@
 
         if (!res.perSegment.length && !turnFixes.length) {
             const turnIssues = [];
-            if (!leftLeft && !agc) turnIssues.push('Outside the project scope due to no left | left\nLeft as is');
+            if (!leftLeft && !agc && !up) turnIssues.push('Outside the project scope due to no left | left\nLeft as is');
             if (turnBlocked) turnIssues.push('Entry turn not enabled');
             if (turnAmbiguous) turnIssues.push('Several entry turns, none U-turn. Set by hand');
             if (turnIssues.length) return review(res, turnIssues.join(' '));
@@ -950,7 +959,7 @@
         if (res.perSegment.some((p) => p.changes.lockRank !== undefined)) res.want.push({ k: 'lock', v: 'L' + (lockGoal + 1) });
         for (const f of turnFixes) res.want.push({ k: 'turn', v: f.label });
         for (const f of turnFixes) parts.push(f.label);
-        if (!leftLeft && !agc) parts.push('no left | left, type not changed');
+        if (!leftLeft && !agc && !up) parts.push('no left | left, type not changed');
         // Not fixable by the script: shown so it is not forgotten.
         if (turnAmbiguous) parts.push('also set the U-turn by hand (several turns lead in)');
         if (turnBlocked) parts.push('turn onto it is not enabled');
@@ -1084,14 +1093,22 @@
         return { done: true, segments: res.perSegment.length, turns: (res.turnFixes || []).length };
     }
 
-    async function applyChecked(only) {
-        if (applying) return;
+    async function applyChecked(only, mode) {
+        // mode (from the Queue): 'apply' = the recommendation, a put-back included; 'upgrade' / 'putback' = your choice against it
+        const fail = (note) => { if (mode) emit('apply-failed', { ids: only, note }); };
+        if (applying) return fail('the Assist is still applying something else');
         // a companion (the Queue) can ask for one turnaround only: that row is applied if it is a plain fix, whatever is ticked
-        const rows = Array.isArray(only) ? results.filter((r) => r.status === 'fix' && r.ids.some((i) => only.includes(String(i)))) : results.filter(picked);
-        if (!rows.length) return;
+        const wanted = (r) => r.ids.some((i) => only.includes(String(i)));
+        let rows = !Array.isArray(only) ? results.filter(picked) : results.filter((r) => wanted(r) && (r.status === 'fix' || (mode === 'apply' && r.revert)));
+        if (mode === 'upgrade' || mode === 'putback') {
+            const listed = results.find(wanted);
+            const ids = listed ? listed.ids : only.map(Number);
+            rows = [{ ids, key: listed ? listed.key : ids.join(','), revert: mode === 'putback' }];
+        }
+        if (!rows.length) return fail('the Assist has nothing it can apply on this one');
         if (!(await sdk.Editing.isEditingAllowed())) {
             setNote('Editing is not allowed right now.');
-            return;
+            return fail('editing is not allowed right now');
         }
         applying = true;
         updateApplyButton();
@@ -1104,7 +1121,7 @@
         const revertedGroups = [];
         for (const row of rows) {
             try {
-                const r = await applyGroup(row.ids, forced.has(row.key));
+                const r = await applyGroup(row.ids, mode === 'upgrade' || mode === 'putback' ? mode : (mode === 'apply' && row.revert) || forced.has(row.key));
                 if (r.done) { done += 1; segs += r.segments; turns += r.turns || 0; appliedGroups.push(row.ids); if (row.revert) revertedGroups.push(row.ids); } else problems.push(row.key + ': ' + r.note);
             } catch (e) {
                 problems.push(row.key + ': ' + (e && e.message ? e.message : e));
@@ -1121,6 +1138,7 @@
         try { await sdk.Editing.clearSelection(); } catch (e) { console.warn(LOG, 'could not clear the selection', e); } // setting turns selects segments
         if (!holdOpen) closePanel(); // the list goes away once the changes are applied (a companion can ask to keep it open)
         if (appliedGroups.length) { closeCleanUntil = Date.now() + 15000; emit('applied', { groups: appliedGroups, reverted: revertedGroups }); }
+        else fail(problems.join('; ') || 'nothing was changed');
         let msg = 'Applied ' + done + ' of ' + rows.length + ' turnaround(s), ' + segs + ' segment(s)' + (turns ? ' and ' + turns + ' turn(s)' : '') + ' changed. Not saved yet: save in WME.';
         if (problems.length) {
             msg += ' Problems: ' + problems.join('; ');
