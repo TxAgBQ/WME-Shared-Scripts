@@ -6,7 +6,7 @@ It never saves for you. You review a checklist, apply the rows you want, then sa
 
 ## What it checks
 
-The script looks at segments in the part of the map you can see whose primary street is named **Turnaround**, in any state. Several Turnaround segments in a row are treated as one turnaround (one row, one checkbox). A short one-way segment (300 m or less) that carries straight on from the end of a turnaround through a plain node, with nothing else attached, and has the road's own name is treated as part of the turnaround too, up to the next junction.
+The script looks at segments in the part of the map you can see whose primary street is named **Turnaround**, in any state. For now, names ending in " Turnaround" are included too. Several Turnaround segments in a row are treated as one turnaround (one row, one checkbox). A short one-way segment (300 m or less) that carries straight on from the end of a turnaround through a plain node, with nothing else attached, and has the road's own name is treated as part of the turnaround too, up to the next junction.
 
 For each turnaround it looks at the two outer ends and finds the **named** segments there. That is the frontage road, and its names may differ at each end (for example I-10 W Frontage Rd and I-10 E Frontage Rd). Unnamed segments at an end are treated as at-grade connectors and ignored.
 
@@ -24,7 +24,7 @@ Turnarounds that connect street to street are left alone. A turnaround with a Pr
 
 ### Left | left check
 
-A turnaround should match the frontage road's type only when Waze could otherwise route a left turn followed by a left turn back to where the turnaround ends. The script follows legal turns from the segment feeding the turnaround (never through the turnaround) and looks for a route back onto the segment it exits onto, within 800 m and 10 segments, whose turns add up to about a 180 degree left (anything from 115 to 245 degrees counts, so gentle at-grade connectors are included). The left | left has to be immediate: the road driven between the first left and the last left (a cross street over or under the highway) can be at most 300 m. A trip round a whole block does not count.
+A turnaround should match the frontage road's type only when Waze could otherwise route a left turn followed by a left turn back to where the turnaround ends. The script follows legal turns from the segment feeding the turnaround (never through the turnaround) and looks for a route back onto the segment it exits onto, within 800 m and 16 segments (up to 1200 m when the first left comes within 525 m), whose turns add up to about a 180 degree left (anything from 115 to 245 degrees counts, so gentle at-grade connectors are included). The left | left has to be immediate: the road driven between the first left and the last left (a cross street over or under the highway) can be at most 300 m. A trip round a whole block does not count.
 
 - **Left | left found, one road type at the ends:** type, lock, routing and speed limit are applied as described above.
 - **Left | left found, mixed road types:** the row is flagged for review and nothing is changed.
@@ -84,6 +84,10 @@ Edit those to match your area's conventions. The type names and ranking are in t
 
 ## Changelog
 
+- 2026.12.02.22: A left | left whose first left is close to the turnaround is still found when the whole route runs long (up to 1200 m), so those turnarounds are no longer shown as having no left | left.
+- 2026.12.02.21: an interim, wider version of the same fix, replaced by .22.
+- 2026.12.02.20: Several turnarounds visible in one view at zoom 17 are worked together without moving the map between them.
+- 2026.12.02.19: Temporary: segments whose name ends in " Turnaround" are treated as turnarounds too.
 - 2026.12.02.18: Added hooks that let a companion script apply a chosen change. No change in behavior when used on its own.
 - 2026.12.02.17: The left | left search no longer runs out of its visit budget around busy interchanges (it was giving up before reaching a route about 570 m away), so those turnarounds are no longer wrongly shown as having no left | left.
 - 2026.12.02.16: The left | left search follows turns through junction boxes, so routes through a box are no longer missed.

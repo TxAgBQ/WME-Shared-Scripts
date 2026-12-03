@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.02.18
+// @version      2026.12.02.22
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -25,7 +25,7 @@
  * WME Segment Turnaround Assist
  *
  * What it does
- *   - Looks at segments in the visible part of the map whose primary street is "Turnaround" (any state).
+ *   - Looks at segments in the visible part of the map whose primary street is "Turnaround" or, for now, ends in " Turnaround" (any state).
  *     Several Turnaround segments in a row are handled as ONE turnaround (one row, one checkbox).
  *   - The frontage road is the NAMED segments at the two outer ends of the turnaround. Names may differ
  *     per end (I-10 W Frontage Rd / I-10 E Frontage Rd, Grand Pkwy, ...). Unnamed segments there are
@@ -61,6 +61,9 @@
 
     const CFG = {
         streetName: 'turnaround',       // compared case-insensitively against the primary street name
+        // TEMPORARY for the Texas turnaround sheet: also names ending in it ("to Turnaround", "US-181 Turnaround").
+        // Set back to false once the sheet is complete.
+        endsWithName: true,
         typeNames: { 1: 'Street', 2: 'Primary Street', 4: 'Ramp', 6: 'Major Hwy', 7: 'Minor Hwy' },
         // Types we copy, lowest first. When the two ends differ, the lowest one wins
         // (Minor Hwy into a Ramp makes the turnaround a Ramp).
@@ -71,7 +74,9 @@
         // left | left alternative search. maxCross: the road driven between the first left and the last left must be
         // this short (a cross street over or under the highway), otherwise it is a trip round the block, not an
         // "immediate" left | left. leftMin: a turn this far left or more counts as one of the lefts.
-        leftLeft: { maxMeters: 800, maxDepth: 16, maxVisits: 15000, minTotal: -245, maxTotal: -115, maxCross: 500, leftMin: -15 },
+        // maxMeters: how far the search goes. A route whose first left is within longFirstLeft may run on to longMeters
+        // (a long frontage road back after the second left).
+        leftLeft: { maxMeters: 800, longMeters: 1200, longFirstLeft: 525, maxDepth: 16, maxVisits: 15000, minTotal: -245, maxTotal: -115, maxCross: 500, leftMin: -15 },
                    // instruction the turn into a turnaround should carry
         tailMaxSegments: 2,             // up to this many plain-node continuation segments are added to each chain
         tailMaxMeters: 300,             // and only if each one is this short or shorter
@@ -449,11 +454,13 @@
         return list;
     }
 
+    const isTurnName = (name) => { const n = name.trim().toLowerCase(); return n === CFG.streetName || (CFG.endsWithName && n.endsWith(' ' + CFG.streetName)); };
+
     async function scan() {
         nameCache.clear();
         const streets = await sdk.DataModel.Streets.getAll();
         turnStreetIds = new Set(
-            streets.filter((s) => s && s.name && s.name.trim().toLowerCase() === CFG.streetName).map((s) => s.id)
+            streets.filter((s) => s && s.name && isTurnName(s.name)).map((s) => s.id)
         );
         if (!turnStreetIds.size) return [];
 
@@ -566,13 +573,14 @@
                 }
                 if (span > L.maxCross) continue;
                 // The segment the turnaround exits onto is where the routes meet again, so its own length does not count.
+                const nearLeft = firstLeft !== null && firstLeft <= L.longFirstLeft;
                 if (exitIds.has(next.id)) {
-                    if (cum >= L.minTotal && cum <= L.maxTotal) return { firstLeftId };
+                    if (cum >= L.minTotal && cum <= L.maxTotal && (cur.dist <= L.maxMeters || nearLeft)) return { firstLeftId };
                     continue;
                 }
                 const dist = cur.dist + ex.off + segLength(next);
-                if (dist > L.maxMeters) continue;
-                const key = next.id + '|' + Math.round(cum / 20);   // span is not part of the key: with it, busy interchanges used up the visit budget before reaching a route 570 m away
+                if (dist > (nearLeft ? L.longMeters : L.maxMeters)) continue;
+                const key = next.id + '|' + Math.round(cum / 20) + (nearLeft ? '|n' : '');   // span is not part of the key: with it, busy interchanges used up the visit budget before reaching a route 570 m away
                 if (seen.has(key)) continue;
                 seen.add(key);
                 frontier.push({ seg: next, dist, cum, depth: cur.depth + 1, firstLeft, firstLeftId, lastSpan: span });
@@ -1014,7 +1022,7 @@
         // WME only draws turn arrows from zoom 17 up, and only near the view. So centre on the turn first, then
         // zoom in, then wait for its arrow (the view is put back after Apply).
         const arrowSel = '.arrow[data-id="' + turnId + '"]';
-        let arrow = (await sdk.Map.getZoomLevel()) >= CFG.turnMinZoom ? await waitFor(() => document.querySelector(arrowSel), 800) : null;
+        let arrow = (await sdk.Map.getZoomLevel()) >= CFG.turnMinZoom ? await waitFor(() => document.querySelector(arrowSel), oneView ? 2500 : 800) : null;
         if (!arrow) {
             const turn = await sdk.DataModel.Turns.getById({ turnId });
             const a = await sdk.DataModel.Segments.getById({ segmentId: fromSegmentId });
@@ -1055,6 +1063,28 @@
     }
 
     // ---------- applying (never saves) ----------
+    let oneView = false;      // true while several turnarounds are being worked from one zoomed-in view
+    // Where to centre so that every one of these turnarounds is on screen at the turn-arrow zoom, or null if they do not all
+    // fit (or nothing among them needs a turn set, so there is no zooming to save).
+    async function sharedView(rows, mode, zoom) {
+        if (rows.length < 2 || zoom >= CFG.turnMinZoom) return null;
+        let turnsNeeded = 0;
+        const pts = [];
+        for (const row of rows) {
+            const members = await loadMembers(row.ids);
+            if (!members) return null;
+            for (const m of members) pts.push(...m.geometry.coordinates);
+            const res = await evaluateGroup(members, mode === 'upgrade' || mode === 'putback' ? mode : (mode === 'apply' && row.revert) || forced.has(row.key));
+            if (res.status === 'fix') turnsNeeded += (res.turnFixes || []).length;
+        }
+        if (!turnsNeeded) return null;
+        const lons = pts.map((c) => c[0]), lats = pts.map((c) => c[1]);
+        const w = Math.min(...lons), e = Math.max(...lons), so = Math.min(...lats), n = Math.max(...lats);
+        const ext = await sdk.Map.getMapExtent();                       // [west, south, east, north] at the zoom you are at
+        const shrink = Math.pow(2, zoom - CFG.turnMinZoom);             // how much of that is left at the turn zoom
+        const fits = e - w <= (ext[2] - ext[0]) * shrink * 0.8 && n - so <= (ext[3] - ext[1]) * shrink * 0.8;
+        return fits ? { lon: (w + e) / 2, lat: (so + n) / 2 } : null;
+    }
     async function applyGroup(ids, force) {
         nameCache.clear();
         const members = await loadMembers(ids);
@@ -1119,6 +1149,15 @@
         const problems = [];
         const appliedGroups = [];
         const revertedGroups = [];
+        try {   // all on one screen at the turn zoom: go there once and stay until they are all done
+            const center = await sharedView(rows, mode, view.zoom);
+            if (center) {
+                await sdk.Map.setMapCenter({ lonLat: center });
+                await sdk.Map.setZoomLevel({ zoomLevel: CFG.turnMinZoom });
+                await sleep(1500);
+                oneView = true;
+            }
+        } catch (e) { console.warn(LOG, 'could not set one view for all of them', e); }
         for (const row of rows) {
             try {
                 const r = await applyGroup(row.ids, mode === 'upgrade' || mode === 'putback' ? mode : (mode === 'apply' && row.revert) || forced.has(row.key));
@@ -1127,10 +1166,11 @@
                 problems.push(row.key + ': ' + (e && e.message ? e.message : e));
             }
             try {   // setting a turn zooms in; go back to the view you were in so the next row sees everything that was loaded
-                if ((await sdk.Map.getZoomLevel()) !== view.zoom) { await sdk.Map.setZoomLevel({ zoomLevel: view.zoom }); await sdk.Map.setMapCenter({ lonLat: view.center }); await sleep(500); }
+                if (!oneView && (await sdk.Map.getZoomLevel()) !== view.zoom) { await sdk.Map.setZoomLevel({ zoomLevel: view.zoom }); await sdk.Map.setMapCenter({ lonLat: view.center }); await sleep(500); }
             } catch (e) { /* the final restore below tries again */ }
         }
         applying = false;
+        oneView = false;
         try { // setting a turn may have zoomed in; put the view back
             if ((await sdk.Map.getZoomLevel()) !== view.zoom) await sdk.Map.setZoomLevel({ zoomLevel: view.zoom });
             await sdk.Map.setMapCenter({ lonLat: view.center });
