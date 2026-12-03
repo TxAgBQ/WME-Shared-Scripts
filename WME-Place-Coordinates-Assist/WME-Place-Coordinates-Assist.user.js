@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WME Place Coordinates Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.03.06
-// @description  Paste a block of labels and GPS coordinates and see them as pins on the map. Click a pin for a line to the closest road. Display only: nothing is saved and the map is never edited. Built for US locations.
+// @version      2026.12.03.09
+// @description  Paste a block of labels and GPS coordinates and see them as pins on the map. Click a pin for a line to the closest road. Pins stay in your browser until cleared. Display only: the map is never edited. Built for US locations.
 // @author       TxAgBQ
 // @license      MIT
 // @match        https://www.waze.com/editor*
@@ -22,6 +22,12 @@
   const NAME = 'WME Place Coordinates Assist';
   const LAYER = ID;
   const LINE_LAYER = ID + '-line';
+  const FLASH_LAYER = ID + '-flash';
+  const STORE = ID + '-sets';
+  const SETTINGS = ID + '-settings';
+  const NAVPOINT_URL = 'https://txagbq.github.io/GoogleNavPointAssist/';
+  const NAVPOINT_BTN = ID + '-navpoint';
+  const CLONE_BOX = 'wme-place-clone-assist'; // WME Place Clone Assist's strip in the same panel
   const CHECKBOX = 'Place Coordinates Assist';
   const COMBINE_PX = 24; // tips closer than this on screen share one pin
   const JUMP_ZOOM = 20;
@@ -75,8 +81,16 @@
   }
 
   function parse(raw) {
-    const text = String(raw)
+    // a "Name: ..." line titles the set; one holding coordinates is an ordinary label
+    const names = [];
+    const body = String(raw)
       .replace(/\r/g, '')
+      .replace(/^[ \t]*(?:place[ \t]+)?name[ \t]*:[ \t]*(.*)(?:\n|$)/gim, (line, value) => {
+        if (/\d\.\d{3}/.test(value)) return line;
+        if (value.trim()) names.push(value.trim().replace(/\s+/g, ' ').slice(0, 60));
+        return '';
+      });
+    const text = body
       .replace(/[−–](?=\d)/g, '-')
       .replace(/\b(?:latitude|longitude|lat|lon|lng|long)\b\s*[:=]\s*(?=[-\d])/gi, '');
     const hits = [...text.matchAll(COORD)];
@@ -88,6 +102,7 @@
 
     const points = [];
     const warnings = [];
+    if (new Set(names).size > 1) warnings.push('More than one Name line. The set uses "' + names[0] + '".');
     hits.forEach((h, i) => {
       let label;
       if (labelsFollow) {
@@ -133,7 +148,7 @@
     if (rest && classify(rest).type !== 'other') warnings.push('"' + rest.slice(0, 40) + '" has no coordinates.');
     const unread = text.replace(COORD, ' ').split('\n').filter((l) => /-?\d{1,3}\.\d{3,}|\d\s*°/.test(l.replace(/https?:\/\/\S+/g, '')));
     unread.forEach((l) => warnings.push('Could not read: ' + l.trim().slice(0, 50)));
-    return { points, warnings };
+    return { name: names[0] || '', points, warnings };
   }
 
   // ---------- pins ----------
@@ -157,7 +172,7 @@
     return (iconCache[key] = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg));
   }
 
-  // ---------- state (memory only, cleared by a refresh) ----------
+  // ---------- state ----------
   let sdk = null;
   const sets = []; // {id, points:[{..., hidden}]}
   let nextSet = 1;
@@ -196,19 +211,67 @@
   }
 
   let lineSeq = 0;
+  let hover = null; // point being hovered in the list; its line wins over a clicked one
   async function drawLine() {
     const seq = ++lineSeq;
-    const p = visiblePoints().find((x) => x.id === lineFor);
+    const clicked = visiblePoints().find((x) => x.id === lineFor);
+    if (!clicked) lineFor = null;
+    const p = hover || clicked;
     const best = p ? await closestRoadPoint(p) : null;
     if (seq !== lineSeq) return; // a newer line started
     sdk.Map.removeAllFeaturesFromLayer({ layerName: LINE_LAYER });
-    if (!p) { lineFor = null; return; }
+    if (!p) return;
     if (!best) { status('No road loaded near ' + p.label + '. Zoom or pan so roads show.', 'yellow'); return; }
     status('', 'grey');
     sdk.Map.addFeatureToLayer({
       layerName: LINE_LAYER,
       feature: { type: 'Feature', id: LINE_LAYER + '-1', geometry: { type: 'LineString', coordinates: [[p.lon, p.lat], best.coords] }, properties: {} },
     });
+  }
+
+  // ---------- flash a pin while its name is hovered ----------
+  let flashTimer = null;
+  function flash(p) {
+    unflash();
+    hover = p;
+    let on = false;
+    const blink = () => {
+      on = !on;
+      sdk.Map.removeAllFeaturesFromLayer({ layerName: FLASH_LAYER });
+      if (!on) return;
+      sdk.Map.addFeatureToLayer({
+        layerName: FLASH_LAYER,
+        feature: { type: 'Feature', id: FLASH_LAYER + '-1', geometry: { type: 'Point', coordinates: [p.lon, p.lat] }, properties: { icon: icon(p.type, p.code) } },
+      });
+    };
+    blink();
+    flashTimer = setInterval(blink, 300);
+    drawLine();
+  }
+
+  function unflash() {
+    if (!hover) return;
+    clearInterval(flashTimer);
+    hover = null;
+    sdk.Map.removeAllFeaturesFromLayer({ layerName: FLASH_LAYER });
+    drawLine();
+  }
+
+  // ---------- saved between refreshes, until cleared ----------
+  function save() {
+    try { localStorage.setItem(STORE, JSON.stringify(sets)); } catch (e) { console.warn(NAME + ': could not save pins', e); }
+  }
+
+  function load() {
+    try {
+      for (const set of JSON.parse(localStorage.getItem(STORE)) || []) {
+        const points = set.points.filter((p) => TYPES[p.type] && Number.isFinite(p.lat) && Number.isFinite(p.lon));
+        if (!points.length) continue;
+        sets.push({ id: set.id, name: set.name || '', points });
+        nextSet = Math.max(nextSet, set.id + 1);
+        for (const p of points) nextPoint = Math.max(nextPoint, p.id + 1);
+      }
+    } catch (e) { console.warn(NAME + ': could not read saved pins', e); }
   }
 
   // a click shows the line; on a combined pin each click steps to the next point, then off
@@ -256,11 +319,103 @@
     layerOn = on;
     sdk.Map.setLayerVisibility({ layerName: LAYER, visibility: on });
     sdk.Map.setLayerVisibility({ layerName: LINE_LAYER, visibility: on });
+    sdk.Map.setLayerVisibility({ layerName: FLASH_LAYER, visibility: on });
     if (ui.show) ui.show.checked = on;
     if (sdk.LayerSwitcher.isLayerCheckboxChecked({ name: CHECKBOX }) !== on) {
       sdk.LayerSwitcher.setLayerCheckboxChecked({ name: CHECKBOX, isChecked: on });
     }
     if (on) draw();
+  }
+
+  // ---------- button on the Google place panel (off until turned on under the gear) ----------
+  const settings = { navButton: false };
+
+  function loadSettings() {
+    try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS))); } catch (e) { console.warn(NAME + ': could not read settings', e); }
+  }
+
+  function saveSettings() {
+    try { localStorage.setItem(SETTINGS, JSON.stringify(settings)); } catch (e) { console.warn(NAME + ': could not save settings', e); }
+  }
+
+  async function selectedGooglePlaceId() {
+    try {
+      const s = await sdk.Editing.getSelection();
+      return s && s.objectType === 'googlePlace' ? String(s.ids[0]) : null;
+    } catch (e) { return null; }
+  }
+
+  // Our own strip sits under the details, so the panel's scroll area is shortened to make room.
+  function fitPanel(panel, box) {
+    const c = panel && panel.querySelector(':scope > .contents');
+    if (!c) return;
+    if (box) {
+      c.style.height = `calc(100% - ${box.offsetHeight || 46}px)`;
+      c.dataset.pcsFit = '1';
+    } else if (c.dataset.pcsFit) {
+      c.style.height = '';
+      delete c.dataset.pcsFit;
+    }
+  }
+
+  async function openNavPoint() {
+    const id = await selectedGooglePlaceId();
+    if (!id) return;
+    try { await navigator.clipboard.writeText(id); } catch (e) { console.warn(NAME + ': could not copy the Place ID', e); }
+    // the window name makes later clicks reuse the same tab
+    const tab = window.open(NAVPOINT_URL + '#place=' + encodeURIComponent(id), 'googleNavPointAssist');
+    if (tab) tab.focus();
+    else window.alert('Your browser blocked the NavPoint Assist tab. Allow pop-ups for Waze. The Place ID was copied.');
+  }
+
+  function navPointButton() {
+    const box = el('div');
+    box.id = NAVPOINT_BTN;
+    const b = button('', '#fff', openNavPoint);
+    b.style.cssText += ';width:100%;display:flex;align-items:center;justify-content:center;gap:8px;padding:5px 10px;color:#222;border:2px solid #1E88E5';
+    const img = el('img', 'width:18px;height:24px');
+    img.src = icon('pin', 'G');
+    img.alt = '';
+    b.append(img, document.createTextNode('Copy to Google NavPoint Assist'));
+    box.append(b);
+    return box;
+  }
+
+  let syncing = false;
+  async function syncNavButton() {
+    if (syncing) return;
+    syncing = true;
+    try {
+      const panel = document.querySelector('#edit-panel');
+      let box = document.getElementById(NAVPOINT_BTN);
+      if (!panel || !settings.navButton || !(await selectedGooglePlaceId())) {
+        if (box) box.remove();
+        fitPanel(panel, null);
+        return;
+      }
+      if (!box || !panel.contains(box)) {
+        if (box) box.remove();
+        box = navPointButton();
+      }
+      const clone = document.getElementById(CLONE_BOX);
+      if (clone && panel.contains(clone)) {
+        // ride inside Clone Assist's strip so only one script sizes the panel
+        if (box.parentElement !== clone) {
+          box.style.cssText = 'margin-top:6px';
+          clone.append(box);
+          const c = panel.querySelector(':scope > .contents');
+          if (c) delete c.dataset.pcsFit;
+        }
+        return;
+      }
+      if (box.parentElement !== panel) {
+        box.style.cssText = 'padding:4px 16px';
+        panel.append(box);
+      }
+      fitPanel(panel, box);
+    } finally {
+      syncing = false;
+    }
   }
 
   // ---------- sidebar ----------
@@ -302,7 +457,38 @@
     draw();
   }
 
+  // click a set's title to rename it; Enter or clicking away saves, Escape cancels, empty goes back to "Set N"
+  function setTitle(s) {
+    const title = el('b', 'flex:1;cursor:text;overflow-wrap:anywhere', (s.name || 'Set ' + s.id) + ' (' + s.points.length + ') ✎');
+    title.title = 'Click to rename';
+    title.onclick = () => {
+      const input = el('input', 'flex:1;min-width:0;font-weight:700');
+      input.type = 'text';
+      input.value = s.name || '';
+      input.placeholder = 'Set ' + s.id;
+      input.maxLength = 60;
+      let done = false;
+      const finish = (keep) => {
+        if (done) return;
+        done = true;
+        if (keep) s.name = input.value.trim();
+        renderList();
+      };
+      input.addEventListener('keydown', (e) => {
+        e.stopPropagation(); // keep WME shortcuts out of the typing
+        if (e.key === 'Enter') finish(true);
+        else if (e.key === 'Escape') finish(false);
+      });
+      input.addEventListener('blur', () => finish(true));
+      title.replaceWith(input);
+      input.focus();
+    };
+    return title;
+  }
+
   function renderList() {
+    unflash(); // the hovered row is about to be replaced
+    save();
     ui.list.textContent = '';
     for (const s of sets) {
       const head = el('div', 'display:flex;align-items:center;gap:6px;margin-top:10px;border-bottom:1px solid #ccc;padding-bottom:4px');
@@ -311,7 +497,7 @@
       all.title = 'Show or hide this set';
       all.checked = s.points.some((p) => !p.hidden);
       all.onchange = () => { s.points.forEach((p) => { p.hidden = !all.checked; }); renderList(); draw(); };
-      head.append(all, el('b', 'flex:1', 'Set ' + s.id + ' (' + s.points.length + ')'),
+      head.append(all, setTitle(s),
         button('Delete set', COLORS.grey, () => { sets.splice(sets.indexOf(s), 1); renderList(); draw(); }, true));
       ui.list.append(head);
       for (const p of s.points) {
@@ -325,6 +511,10 @@
         const link = el('a', 'flex:1;cursor:pointer;overflow-wrap:anywhere', p.label);
         link.title = 'Jump to ' + p.lat + ', ' + p.lon;
         link.onclick = () => jump(p);
+        for (const target of [img, link]) {
+          target.addEventListener('mouseenter', () => flash(p));
+          target.addEventListener('mouseleave', unflash);
+        }
         const del = button('✕', COLORS.grey, () => {
           s.points.splice(s.points.indexOf(p), 1);
           if (!s.points.length) sets.splice(sets.indexOf(s), 1);
@@ -339,16 +529,17 @@
 
   function preview() {
     ui.preview.textContent = '';
-    const { points, warnings } = parse(ui.box.value);
+    const { name, points, warnings } = parse(ui.box.value);
+    if (name) ui.preview.append(el('div', 'font-size:12px;font-weight:700', 'Set name: ' + name));
     for (const p of points) ui.preview.append(el('div', 'font-size:12px', p.code + ' · ' + p.label + ' · ' + p.lat.toFixed(6) + ', ' + p.lon.toFixed(6)));
     for (const w of warnings) ui.preview.append(el('div', 'font-size:12px;color:#b26a00', '⚠ ' + w));
-    return { points, warnings };
+    return { name, points, warnings };
   }
 
   async function plot() {
-    const { points, warnings } = preview();
+    const { name, points, warnings } = preview();
     if (!points.length) { status('No coordinates found. Nothing plotted.', 'red'); return; }
-    const set = { id: nextSet++, points: points.map((p) => ({ ...p, id: nextPoint++, hidden: false })) };
+    const set = { id: nextSet++, name, points: points.map((p) => ({ ...p, id: nextPoint++, hidden: false })) };
     sets.push(set);
     ui.box.value = '';
     ui.preview.textContent = '';
@@ -387,6 +578,26 @@
     ui.box.placeholder = 'Entrance 1\n29.528037, -98.473153';
     ui.box.addEventListener('input', preview);
 
+    const gearBox = el('div', 'display:none;border:1px solid #ccc;border-radius:6px;padding:8px;margin:6px 0');
+    const navLabel = el('label', 'display:flex;align-items:flex-start;gap:6px;margin:0');
+    const nav = el('input', 'margin:2px 0 0');
+    nav.type = 'checkbox';
+    nav.checked = settings.navButton;
+    nav.onchange = () => { settings.navButton = nav.checked; saveSettings(); syncNavButton(); };
+    navLabel.append(nav, document.createTextNode('Add "Copy to Google NavPoint Assist" to the Google place panel'));
+    const help = el('div', 'font-size:11px;color:#777;margin-top:4px', 'Opens NavPoint Assist and looks up the selected place. The page needs your own Google API key.');
+    gearBox.append(navLabel, help);
+
+    const gear = button('⚙', COLORS.grey, () => {
+      const open = gearBox.style.display === 'none';
+      gearBox.style.display = open ? 'block' : 'none';
+      gear.style.background = open ? '#0099ff' : COLORS.grey;
+    }, true);
+    gear.style.fontSize = '15px';
+    gear.title = 'Settings';
+    const title = el('div', 'display:flex;align-items:center;justify-content:space-between;gap:6px');
+    title.append(el('b', '', NAME), gear);
+
     const row = el('div', 'display:flex;gap:8px;margin:6px 0');
     row.append(
       button('Plot pins', '#0099ff', plot),
@@ -403,15 +614,17 @@
     ui.status = el('div', 'display:none;padding:6px 8px;border-radius:6px;font-weight:600;margin:6px 0');
     ui.preview = el('div');
     ui.list = el('div');
-    tabPane.append(el('b', '', NAME), el('div', 'font-size:11px;color:#777', 'v' + GM_VERSION + ' · cleared on refresh'),
-      show, ui.box, row, ui.status, ui.preview, ui.list);
+    tabPane.append(title, el('div', 'font-size:11px;color:#777', 'v' + GM_VERSION + ' · pins are kept until cleared'),
+      gearBox, show, ui.box, row, ui.status, ui.preview, ui.list);
   }
 
-  const GM_VERSION = typeof GM_info !== 'undefined' ? GM_info.script.version : '2026.12.03.06';
+  const GM_VERSION = typeof GM_info !== 'undefined' ? GM_info.script.version : '2026.12.03.09';
 
   async function init() {
     sdk = await window.getWmeSdk({ scriptId: ID, scriptName: NAME, mode: 'async' });
     await sdk.Events.once({ eventName: 'wme-ready' });
+    load();
+    loadSettings();
     // line first so the pins sit on top of it
     sdk.Map.addLayer({ layerName: LINE_LAYER, styleRules: [{ style: { strokeColor: '#00E5DD', strokeWidth: 3, strokeDashstyle: 'dash' } }] });
     sdk.Map.addLayer({
@@ -426,6 +639,12 @@
           label: '${text}', labelYOffset: -12, fontColor: '#111', fontSize: '13px', fontWeight: 'bold', labelOutlineColor: '#fff', labelOutlineWidth: 4,
         },
       }],
+    });
+    // added last so the flashing copy sits over the other pins; twice pin size, same tip point
+    sdk.Map.addLayer({
+      layerName: FLASH_LAYER,
+      styleContext: { icon: ({ feature }) => feature.properties.icon },
+      styleRules: [{ style: { externalGraphic: '${icon}', graphicWidth: 72, graphicHeight: 96, graphicXOffset: -36, graphicYOffset: -90, graphicOpacity: 1 } }],
     });
     sdk.Events.trackLayerEvents({ layerName: LAYER });
     sdk.Events.on({
@@ -447,7 +666,9 @@
       },
     });
     await buildTab();
+    renderList(); // saved pins
     setLayerOn(true);
+    setInterval(syncNavButton, 700);
     console.log(NAME, 'ready');
   }
 

@@ -2,7 +2,7 @@
 
 Paste a block of labels and GPS coordinates into the Waze Map Editor and see them as pins on the map. Handy when a Wazer tells you where their house, barn, gate or venue entrance is.
 
-It only draws on top of the map. It never edits or saves anything.
+It only draws on top of the map. It never edits the map.
 
 ## How to use it
 
@@ -18,6 +18,8 @@ Pin location
 Entrance 1
 29.528037, -98.473153
 ```
+
+A line such as `Name: Lowe's` titles the set. Without one the set is numbered. Click a set's title to rename it.
 
 ## Pins
 
@@ -41,7 +43,14 @@ Your numbers are kept. Pins that would overlap on screen share one pin until you
 - **Click a pin** to draw a turquoise dashed line to the closest loaded drivable road. Click again to remove it. On a shared pin, each click moves to the next point.
 - Turn the pins on or off under **Scripts** in the map layers menu, or with the checkbox in the tab.
 - In the tab, click a name to jump to it, untick it to hide it, or delete single points or whole sets.
-- Nothing is saved. Refreshing WME clears all pins.
+- Pins are saved in your browser and survive a refresh until you delete them or press **Clear all**. WME production and beta keep separate lists.
+- Hover a pin's name in the list to flash it on the map and show its line to the closest road.
+
+## Google NavPoint Assist button (optional)
+
+Click the gear in the script tab and tick the box. Then select a Google place in WME and press **Copy to Google NavPoint Assist** at the bottom of its panel. The Place ID is copied, and [Google NavPoint Assist](https://txagbq.github.io/GoogleNavPointAssist/) opens and looks the place up.
+
+The page needs your own Google API key, saved once in your browser.
 
 ## Limits
 
