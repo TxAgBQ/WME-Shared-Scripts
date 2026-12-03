@@ -22,6 +22,8 @@ Clones a Google place shown in the Waze Map Editor into a new Waze place, so you
 
 Name (as Google has it), category, address, website, phone and hours. It links the new place to the Google place, runs WMEPH, ticks services and raises the lock to at least level 3.
 
+The website is trimmed (no `https://` or `www.`). If WMEPH offers its own website for the chain, that one is used.
+
 ## Services it ticks
 
 These are defaults by category, not verified for the individual business. Check them. "Basic" means restrooms, air conditioning, customer parking, credit cards and wheelchair access.

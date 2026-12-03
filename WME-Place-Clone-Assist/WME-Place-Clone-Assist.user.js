@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Place Clone Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.02.05
+// @version      2026.12.03.02
 // @description  Clones the selected Google place into a new Waze place: copies its details, you click the pin spot and Entry Point, links it, runs WMEPH and ticks usual services. US, English WME. Never saves.
 // @author       TxAgBQ
 // @license      MIT
@@ -133,6 +133,9 @@
       ...readHours(p),
     };
   }
+
+  // https://www.Lowes.com/ -> Lowes.com (any path is kept)
+  const shortUrl = (u) => u.trim().replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/+$/, '');
 
   async function wazeCategory(googleText) {
     const all = await sdk.DataModel.Venues.getAllVenueCategories();
@@ -274,7 +277,7 @@
         try { await fn(); } catch (e) { console.warn(NAME, label, e); warn.push(label); }
       };
       await step('name not set', () => V.updateVenue({ venueId, name: info.name }));
-      if (info.url) await step('website not set', () => V.updateVenue({ venueId, url: info.url }));
+      if (info.url) await step('website not set', () => V.updateVenue({ venueId, url: shortUrl(info.url) }));
       if (info.phone) await step('phone not set', () => V.updateVenue({ venueId, phone: info.phone }));
       if (info.hours.length) await step('hours not set', () => V.updateVenue({ venueId, openingHours: info.hours }));
       if (info.skipped) warn.push('some hours could not be read');
@@ -297,6 +300,10 @@
 
       const ph = await waitFor(() => document.getElementById('runWMEPH'), 3000);
       if (ph) { ph.click(); await sleep(3000); } else warn.push('WMEPH button not found');
+
+      // If WMEPH knows the chain and its website differs from Google's, take WMEPH's.
+      const pnhUrl = ph && document.getElementById('WMEPH_UrlMismatch');
+      if (pnhUrl && /use pnh url/i.test(pnhUrl.innerText)) { pnhUrl.click(); await sleep(1500); }
 
       // After WMEPH, so the category it settled on decides the list.
       await step('services not set', async () => {
