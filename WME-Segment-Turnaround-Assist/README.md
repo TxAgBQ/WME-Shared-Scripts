@@ -15,12 +15,12 @@ A turnaround needs fixing when any of these differ from what it should be:
 | Property | Rule |
 | --- | --- |
 | Road type | Only changed when a **left | left** is possible (see below). Copied from the frontage road. Only Ramp, Minor Highway and Major Highway count. If the two ends differ, the lowest type wins (Ramp, then Minor Hwy, then Major Hwy). A Primary Street at one end and a Minor or Major Highway at the other counts as an at-grade connector: it stays a Primary Street and needs no left | left. A ramp that branches off the frontage road does not decide the type when a Minor or Major Highway (named or unnamed) is also at that end, unless every segment that feeds the turnaround and every segment it exits onto is a Ramp, in which case it stays a Ramp. |
-| Lock | Raised to L5, or to your own maximum rank if that is lower. It never lowers a lock. |
+| Lock | A turnaround inside the project scope is raised to L5. One outside the scope is raised to at least Street L1, Primary Street L2, Minor Hwy L3, Major Hwy L4, Ramp L4 or Freeway L5. Never above your own rank, and only a put-back ever lowers a lock (see below). |
 | Routing (+1) | A turnaround that becomes a Minor Highway gets +1 to Major Highway only when the Minor Highway segments feeding it all have +1 **and** the first left of its left | left turns onto a Major Highway. Otherwise it should have no +1, and an existing +1 is offered for removal as a normal fix (the SDK cannot clear it, so routing is set equal to the road's own type). Other turnaround types copy the frontage's +1 when every named frontage segment shares the same one. |
 | Speed limit | If every inbound segment and every outbound segment of a one-way turnaround has the same speed limit (in the direction of travel), the turnaround gets that exact limit. If they differ, or any has none, it is left alone. |
 | Turn onto the turnaround | The turn from the frontage road into the first turnaround segment should be enabled and have its Voice prompt set to **U-turn**. The script sets it for you (see below). |
 
-Turnarounds that connect street to street are left alone. A turnaround with a Primary Street on every side becomes a Primary Street at L5.
+Turnarounds that connect street to street keep their type; only a lock below the minimum is raised. A turnaround with a Primary Street on every side becomes a Primary Street at L5.
 
 ### Left | left check
 
@@ -28,8 +28,8 @@ A turnaround should match the frontage road's type only when Waze could otherwis
 
 - **Left | left found, one road type at the ends:** type, lock, routing and speed limit are applied as described above.
 - **Left | left found, mixed road types:** the row is flagged for review and nothing is changed.
-- **No immediate left | left:** the turnaround is outside the project scope. Nothing is changed unless an editor changed its road type or lock on or after 1 Nov 2026 (any editor, yourself included). A segment mapped some other way for longer is left as is: the row says "Outside the project scope due to no left | left, Left as is", and it does not count on the icon.
-- **No immediate left | left, but it was changed on or after 1 Nov 2026:** the row shows who changed it and when, and offers **Revert to prior configuration**: the road type it had on 1 Nov, and the project's standard lock for that type (Street L1, Primary Street L2; other types go back to their 1 Nov lock). Its box is unchecked, and **All** skips it, so it only happens when you tick that row yourself. A Ramp put back this way also gets the U-turn on its entry turn. A Ramp turnaround that is already right but has no U-turn on its entry turn is offered just the U-turn fix. The history is read from WME's own element history for each segment.
+- **No immediate left | left:** the turnaround is outside the project scope. Type and routing are not changed (a lock below the minimum above is still raised), unless an editor changed its road type or lock on or after 1 Nov 2026 (any editor, yourself included). A segment mapped some other way for longer is left as is: the row says "Outside the project scope due to no left | left, Left as is", and it does not count on the icon.
+- **No immediate left | left, but it was changed on or after 1 Nov 2026:** the row shows who changed it and when, and offers **Revert to prior configuration**: the road type it had on 1 Nov, and, for a Street or Primary Street, the project's standard lock (Street L1, Primary Street L2). Other types keep their lock. Its box is unchecked, and **All** skips it, so it only happens when you tick that row yourself. A Ramp put back this way also gets the U-turn on its entry turn. A Ramp turnaround that is already right but has no U-turn on its entry turn is offered just the U-turn fix. The history is read from WME's own element history for each segment.
 
 ### Speed limit
 
@@ -43,7 +43,7 @@ The WME SDK can read a turn's instruction but not change it, so the script sets 
 
 These are listed but not applied unless noted:
 
-- Neither end has a Ramp, Minor Highway or Major Highway.
+- Neither end has a Ramp, Minor Highway or Major Highway (a lock below the minimum is offered as a fix instead).
 - Nothing is connected at one end, or the two ends can't be found.
 - You don't have edit permission on one of the segments.
 - A connected segment isn't loaded yet. Pan or zoom and it rescans.
@@ -84,6 +84,7 @@ Edit those to match your area's conventions. The type names and ranking are in t
 
 ## Changelog
 
+- 2026.12.03.02: Lock check for turnarounds outside the project scope (no left | left, street to street, no ramp or highway): a lock below the minimum is offered as a lock-only fix (Street L1, Primary Street L2, Minor Hwy L3, Major Hwy L4, Ramp L4, Freeway L5). A put-back now lowers only a Street or Primary Street and leaves other locks alone.
 - 2026.12.02.22: A left | left whose first left is close to the turnaround is still found when the whole route runs long (up to 1200 m), so those turnarounds are no longer shown as having no left | left.
 - 2026.12.02.21: an interim, wider version of the same fix, replaced by .22.
 - 2026.12.02.20: Several turnarounds visible in one view at zoom 17 are worked together without moving the map between them.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.02.22
+// @version      2026.12.03.02
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -35,6 +35,8 @@
  *   - A turnaround needs fixing when its road type differs from the frontage road, its lock is
  *     below the lock goal, or its routing differs from the +1 routing that every named frontage segment shares.
  *   - Lock goal is L5, or the editor's own maximum rank if that is lower. It never lowers a lock.
+ *   - Outside the project scope (no left | left) the lock is still checked: Street L1, Primary Street L2,
+ *     Ramp / Minor / Major L5 at least.
  *   - Apply changes the checked rows only, then closes the list. It does NOT save; you save in WME.
  *
  * Look and feel copies WME Place Assist / WME Segment Importer: a draggable top-bar card with a
@@ -64,7 +66,7 @@
         // TEMPORARY for the Texas turnaround sheet: also names ending in it ("to Turnaround", "US-181 Turnaround").
         // Set back to false once the sheet is complete.
         endsWithName: true,
-        typeNames: { 1: 'Street', 2: 'Primary Street', 4: 'Ramp', 6: 'Major Hwy', 7: 'Minor Hwy' },
+        typeNames: { 1: 'Street', 2: 'Primary Street', 3: 'Freeway', 4: 'Ramp', 6: 'Major Hwy', 7: 'Minor Hwy' },
         // Types we copy, lowest first. When the two ends differ, the lowest one wins
         // (Minor Hwy into a Ramp makes the turnaround a Ramp).
         typeOrder: [4, 7, 6],
@@ -125,6 +127,10 @@
     // alone. Anything an editor changed on or after this date (guidance came out a few days after 1 Nov 2026) and that has no
     // left | left can be put back the way it was on that date.
     const STD_LOCK = { 1: 0, 2: 1 };   // lock ranks (zero-based): Street L1, Primary Street L2
+    // Lowest lock for a turnaround OUTSIDE the project scope (zero-based): Street L1, Primary Street L2, Minor Hwy L3,
+    // Major Hwy L4, Ramp L4, Freeway L5. Turnarounds inside the scope (upgraded) get L5, see lockGoal.
+    const MIN_LOCK = { 1: 0, 2: 1, 3: 4, 4: 3, 6: 3, 7: 2 };
+    const minLock = (type) => (MIN_LOCK[type] === undefined ? undefined : Math.min(MIN_LOCK[type], userRank));   // never above your own rank
     let meName = '';
     const HIST_CUTOFF = Date.UTC(2026, 10, 1);
     const histCache = new Map();
@@ -347,7 +353,10 @@
             results = (await scan()).filter((r) => !r.quiet);
             render();
             if (closeCleanUntil) { if (Date.now() > closeCleanUntil) closeCleanUntil = 0; else if (allGood) { closeCleanUntil = 0; closePanel(); } }
-            emit('scanned', { groups: results.map((r) => ({ ids: r.ids, status: r.status, info: !!r.info, revert: !!r.revert, chg: r.chg || [], cur: r.cur || null, want: r.want || [], note: r.note || '' })) });
+            // a lock-only fix outside the project scope is reported as "left as is", so a companion never counts it as a change
+            emit('scanned', { groups: results.map((r) => (r.lockOnly
+                ? { ids: r.ids, status: 'review', info: true, revert: false, chg: [], cur: r.cur || null, want: [], note: 'Outside the project scope due to no left | left\nLeft as is' }
+                : { ids: r.ids, status: r.status, info: !!r.info, revert: !!r.revert, chg: r.chg || [], cur: r.cur || null, want: r.want || [], note: r.note || '' })) });
         } catch (e) {
             console.error(LOG, 'scan failed', e);
         } finally {
@@ -613,6 +622,26 @@
     }
 
     // One result per turnaround (a single segment, or a chain of Turnaround segments).
+    // A turnaround with nothing to copy is outside the scope: only a lock below the minimum is raised. null = nothing low.
+    async function lowLockFix(res, members, why) {
+        const ups = [];
+        for (const seg of members) {
+            const min = minLock(seg.roadType);
+            if (min !== undefined && seg.lockRank < min) ups.push({ id: seg.id, changes: { lockRank: min } });
+        }
+        if (!ups.length) return null;
+        for (const p of ups) if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: p.id }))) return review(res, "Can't edit (locked or outside area)");
+        const lock = 'L' + (Math.max(...ups.map((p) => p.changes.lockRank)) + 1);
+        res.perSegment = ups;
+        res.turnFixes = [];
+        res.lockOnly = true;
+        res.chg = ['lock'];
+        res.want = [{ k: 'lock', v: lock }];
+        res.summary = (members.length > 1 ? members.length + ' segments · ' : '') + 'Lock: ' + lock + ' · ' + why;
+        res.status = 'fix';
+        return res;
+    }
+
     async function evaluateGroup(members, force) {
         const ids = members.map((m) => m.id);
         const res = { key: Math.min(...ids), ids, status: 'ok', note: '', perSegment: [], summary: '' };
@@ -678,6 +707,8 @@
         if (!neighbors.length) neighbors.push(...fallback);
         const allTypes = new Set(neighbors.map((n) => n.roadType));
         if (allTypes.size === 1 && allTypes.has(CFG.streetType)) {
+            const low = await lowLockFix(res, members, 'street to street, type not changed');
+            if (low) return low;
             res.summary = 'Street to street, left as is';
             return res;
         }
@@ -691,7 +722,7 @@
         let agc = !primaryOnly && usable.length > 0 && psEndSegs.length > 0;
         if (agc) usable.push(...psEndSegs);
         if (!usable.length) {
-            return review(res, 'No ramp or highway at either end');
+            return (await lowLockFix(res, members, 'no ramp or highway at either end')) || review(res, 'No ramp or highway at either end');
         }
         // One end with nothing usable (for example a Street): can be applied, but only as an override.
         const noNamedEnd = unnamedOnly.length === endNodes.length;      // only unnamed connectors at every end
@@ -741,17 +772,23 @@
             // Only turnarounds an editor changed since 1 Nov 2026 are offered back, and only to how they were on that date.
             // One mapped some other way "forever" is left alone. Only done when the user ticks the row's box (an override row).
             const revert = [];
+            const lockUps = [];                           // locks below the minimum: raised whether or not anything is put back
             let first = null;
             for (const seg of members) {
                 const b = await sinceCutoff(seg.id);
-                if (!b) continue;
+                if (!b) {
+                    const min = minLock(seg.roadType);
+                    if (min !== undefined && seg.lockRank < min) lockUps.push({ id: seg.id, changes: { lockRank: min } });
+                    continue;
+                }
                 const changes = {};
                 if ('type' in b && b.type !== null && b.type !== seg.roadType) changes.roadType = b.type;
                 const t = changes.roadType !== undefined ? changes.roadType : seg.roadType;
-                // Lock: Street is always L1 and Primary Street L2 (project standard), whatever the 1 Nov lock was; other types go back to their 1 Nov lock
-                let lockWant = 'lock' in b && b.lock !== null ? b.lock : undefined;
-                if (STD_LOCK[t] !== undefined && (changes.roadType !== undefined || lockWant !== undefined)) lockWant = STD_LOCK[t];
-                if (lockWant !== undefined && lockWant !== seg.lockRank) changes.lockRank = lockWant;
+                // Lock: a put-back lowers only a Street (to L1) or a Primary Street (to L2). Any other type keeps its lock, whatever
+                // it was on 1 Nov. A lock below the minimum is raised, which is not part of putting anything back.
+                if (STD_LOCK[t] !== undefined && (changes.roadType !== undefined || 'lock' in b) && seg.lockRank > STD_LOCK[t]) changes.lockRank = STD_LOCK[t];
+                const min = minLock(t);
+                if (min !== undefined && changes.lockRank === undefined && seg.lockRank < min) lockUps.push({ id: seg.id, changes: { lockRank: min } });
                 // Routing only follows the road type when it is empty (null). Send it only when it truly has to change:
                 // WME refuses a routing type that does not match the segment while the type is changing with it.
                 const eff = seg.routingRoadType ?? t;
@@ -759,9 +796,28 @@
                 if (wantRoute !== eff) changes.routingRoadType = wantRoute;
                 if (Object.keys(changes).length) { revert.push({ id: seg.id, changes }); if (!first) first = { b, changes }; }
             }
+            if (revert.length) {                          // something is put back: the lock raises go with it
+                for (const u of lockUps) {
+                    const p = revert.find((x) => x.id === u.id);
+                    if (p) p.changes.lockRank = u.changes.lockRank; else revert.push(u);
+                }
+            }
             // Going back to (or already) a Ramp: its entry turn must carry a U-turn instruction
             const endsRamp = members.every((m) => { const p = revert.find((x) => x.id === m.id); return (p && p.changes.roadType !== undefined ? p.changes.roadType : m.roadType) === CFG.rampType; });
             const uFix = endsRamp ? await uTurnFixesFor(members, idSet, namedIds) : [];
+            if (!revert.length && lockUps.length && force !== 'putback') {
+                for (const p of lockUps) if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: p.id }))) return review(res, "Can't edit (locked or outside area)");
+                const lock = 'L' + (Math.max(...lockUps.map((p) => p.changes.lockRank)) + 1);
+                res.perSegment = lockUps;
+                res.turnFixes = uFix;
+                res.lockOnly = !uFix.length;              // a companion (the Queue) is not told: a lock fix is not a project change
+                res.chg = uFix.length ? ['lock', 'turn'] : ['lock'];
+                res.want = [{ k: 'lock', v: lock }];
+                if (uFix.length) res.want.push({ k: 'turn', v: 'Turn: U-turn' });
+                res.summary = (ids.length > 1 ? ids.length + ' segments · ' : '') + 'Lock: ' + lock + (uFix.length ? ' · Turn: U-turn' : '') + ' · no left | left, type not changed';
+                res.status = 'fix';
+                return res;
+            }
             if (!revert.length && !uFix.length && force === 'putback') return review(res, 'The history shows nothing since 1 Nov to put back. Change it by hand');
             if (!revert.length && uFix.length) {
                 for (const m of members) if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: m.id }))) return review(res, "Can't edit (locked or outside area)");
@@ -837,7 +893,11 @@
         }
 
         for (const seg of members) {
-            if (!leftLeft && !agc && !up) break; // no left | left: type, lock and routing are left alone (an at grade connector style turnaround skips this)
+            if (!leftLeft && !agc && !up) {      // no left | left: type and routing are left alone, a low lock is still raised
+                const min = minLock(seg.roadType);
+                if (min !== undefined && seg.lockRank < min) res.perSegment.push({ id: seg.id, changes: { lockRank: min } });
+                continue;
+            }
             const changes = {};
             if (seg.roadType !== targetType) changes.roadType = targetType;
             if (seg.lockRank < lockGoal) changes.lockRank = lockGoal;
@@ -946,9 +1006,11 @@
         }
 
         const parts = [];
+        const lockSet = Math.max(-1, ...res.perSegment.map((p) => (p.changes.lockRank === undefined ? -1 : p.changes.lockRank)));
+        res.lockOnly = !leftLeft && !agc && !up && !turnFixes.length && res.perSegment.every((p) => Object.keys(p.changes).join() === 'lockRank');
         if (res.perSegment.some((p) => p.changes.roadType !== undefined)) parts.push('Type: ' + typeName(targetType));
         if (res.perSegment.some((p) => p.changes.lockRank !== undefined)) {
-            parts.push('Lock: L' + (lockGoal + 1) + (lockGoal < CFG.targetLockRank ? ' (your max)' : ''));
+            parts.push('Lock: L' + (lockSet + 1) + (lockSet === userRank && userRank < CFG.targetLockRank ? ' (your max)' : ''));
         }
         if (res.perSegment.some((p) => p.changes.routingRoadType !== undefined)) parts.push(targetRoute === targetType ? 'Routing: remove +1' : 'Routing: +1 to ' + typeName(targetRoute));
         if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) parts.push(res.slClear ? 'Speed limit: none' : 'Speed limit: ' + Math.round(res.speedLimit / 1.609344) + ' mph');
@@ -964,7 +1026,7 @@
         if (res.perSegment.some((p) => p.changes.roadType !== undefined)) res.want.push({ k: 'type', v: targetType });
         if (res.perSegment.some((p) => p.changes.routingRoadType !== undefined)) res.want.push({ k: 'plus', v: targetRoute === targetType ? 'remove +1' : '+1' });
         if (res.perSegment.some((p) => p.changes.fwdSpeedLimit !== undefined || p.changes.revSpeedLimit !== undefined)) res.want.push({ k: 'sl', v: res.slClear ? 'none' : 'SL ' + Math.round(res.speedLimit / 1.609344) });
-        if (res.perSegment.some((p) => p.changes.lockRank !== undefined)) res.want.push({ k: 'lock', v: 'L' + (lockGoal + 1) });
+        if (res.perSegment.some((p) => p.changes.lockRank !== undefined)) res.want.push({ k: 'lock', v: 'L' + (lockSet + 1) });
         for (const f of turnFixes) res.want.push({ k: 'turn', v: f.label });
         for (const f of turnFixes) parts.push(f.label);
         if (!leftLeft && !agc && !up) parts.push('no left | left, type not changed');
@@ -1120,7 +1182,7 @@
             again = await evaluateGroup(await loadMembers(ids), force);
         }
         if (again.status === 'fix') throw new Error('could not apply: ' + again.summary);
-        return { done: true, segments: res.perSegment.length, turns: (res.turnFixes || []).length };
+        return { done: true, lockOnly: !!res.lockOnly, segments: res.perSegment.length, turns: (res.turnFixes || []).length };
     }
 
     async function applyChecked(only, mode) {
@@ -1161,7 +1223,7 @@
         for (const row of rows) {
             try {
                 const r = await applyGroup(row.ids, mode === 'upgrade' || mode === 'putback' ? mode : (mode === 'apply' && row.revert) || forced.has(row.key));
-                if (r.done) { done += 1; segs += r.segments; turns += r.turns || 0; appliedGroups.push(row.ids); if (row.revert) revertedGroups.push(row.ids); } else problems.push(row.key + ': ' + r.note);
+                if (r.done) { done += 1; segs += r.segments; turns += r.turns || 0; if (!r.lockOnly) { appliedGroups.push(row.ids); if (row.revert) revertedGroups.push(row.ids); } } else problems.push(row.key + ': ' + r.note);
             } catch (e) {
                 problems.push(row.key + ': ' + (e && e.message ? e.message : e));
             }
@@ -1177,7 +1239,7 @@
         } catch (e) { console.warn(LOG, 'could not restore the view', e); }
         try { await sdk.Editing.clearSelection(); } catch (e) { console.warn(LOG, 'could not clear the selection', e); } // setting turns selects segments
         if (!holdOpen) closePanel(); // the list goes away once the changes are applied (a companion can ask to keep it open)
-        if (appliedGroups.length) { closeCleanUntil = Date.now() + 15000; emit('applied', { groups: appliedGroups, reverted: revertedGroups }); }
+        if (done) { closeCleanUntil = Date.now() + 15000; emit('applied', { groups: appliedGroups, reverted: revertedGroups }); }
         else fail(problems.join('; ') || 'nothing was changed');
         let msg = 'Applied ' + done + ' of ' + rows.length + ' turnaround(s), ' + segs + ' segment(s)' + (turns ? ' and ' + turns + ' turn(s)' : '') + ' changed. Not saved yet: save in WME.';
         if (problems.length) {
