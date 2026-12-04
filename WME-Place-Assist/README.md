@@ -28,14 +28,11 @@ The sidebar tab keeps a running total of places fixed with the tool (deletions a
 
 ## Install
 
-1. Install a userscript manager such as Tampermonkey.
-2. Add `WME-Place-Assist.user.js`.
-3. Open the editor and look for the storefront bar and the **Place Assist** sidebar tab.
-
-Direct install link: https://raw.githubusercontent.com/TxAgBQ/WME-Shared-Scripts/main/WME-Place-Assist/WME-Place-Assist.user.js
+Install it from [Greasy Fork](https://greasyfork.org/en/scripts/609091-wme-place-assist) with a userscript manager such as Tampermonkey.
 
 ## Changelog
 
+- **2026.12.04.03**: install and updates now come from Greasy Fork only. Header links changed; no code changes.
 - **2026.12.04.02**: moved to the WME-Shared-Scripts repo; update and download links changed. No code changes.
 - **2026.12.04.01**: a place where every link is bad (closed or far, any mix) is now red and deleted, instead of going to review.
 - **2026.11.21.01**: highway mile marker places are detected by name and deleted with the other red places.

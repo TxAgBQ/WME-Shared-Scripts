@@ -12,7 +12,7 @@ Userscripts for the Waze Map Editor (WME) by TxAgBQ. They are meant for both pro
 | [WME Place Clone Assist](WME-Place-Clone-Assist/) | Clones a Google place into a new Waze place. You click the pin spot and Entry Point, then review and save. US, English WME, needs WME Place Harmonizer. |
 | [WME Place Coordinates Assist](WME-Place-Coordinates-Assist/) ([Greasy Fork](https://greasyfork.org/en/scripts/608888-wme-place-coordinates-assist)) | Plots pasted GPS coordinates as labeled pins, with a line from a clicked pin to the closest road. Display only. US. |
 | [WME UR Reply Time Display](WME-UR-Reply-Time-Display/) ([Greasy Fork](https://greasyfork.org/en/scripts/594457-wme-ur-reply-time-display)) | Adds 12-hour times to UR replies and the day of week to the submitted date, and shows ages in hours up to 96 hr, then days. |
-| [WME Place Assist](WME-Place-Assist/) | Flags places on screen whose Google links are permanently closed or far away, plus highway mile marker places, and stages the delete or just the bad link removal in one click. You review and save. US. |
+| [WME Place Assist](WME-Place-Assist/) ([Greasy Fork](https://greasyfork.org/en/scripts/609091-wme-place-assist)) | Flags places on screen whose Google links are permanently closed or far away, plus highway mile marker places, and stages the delete or just the bad link removal in one click. You review and save. US. |
 
 This repository holds released versions only. Scripts are tested before they are copied here.
 
