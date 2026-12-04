@@ -24,7 +24,7 @@ The sidebar tab keeps a running total of places fixed with the tool (deletions a
 - Scans start about a second after you stop moving the map. Each Google place is looked up once per session.
 - Places you do not have permission to delete are listed but disabled.
 - The total, bar position and settings are kept in each site's browser storage, so beta and production are separate and nothing follows you to another browser.
-- Uses the WME SDK in `async` mode. The one exception is removing a closed link: the SDK has no method for editing a place's external links, so that step uses WME's own edit action (two small functions, `linkRemovalAvailable` and `removeClosedLinks`). If WME ever changes it, link removal is disabled and deleting still works.
+- Uses the WME SDK in `async` mode. The one exception is removing a closed link: the SDK has no method for editing a place's external links, so that step uses WME's own edit action (two small functions, `linkRemovalAvailable` and `removeBadLinks`). If WME ever changes it, link removal is disabled and deleting still works.
 
 ## Install
 
