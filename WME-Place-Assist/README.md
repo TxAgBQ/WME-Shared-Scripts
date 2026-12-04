@@ -32,6 +32,7 @@ Install it from [Greasy Fork](https://greasyfork.org/en/scripts/609091-wme-place
 
 ## Changelog
 
+- **2026.12.04.06**: tidier sidebar total: count on one line, start date on the next, and a Reset count button below.
 - **2026.12.04.05**: the running total shows the date it started counting. Reset starts a new count with today's date.
 - **2026.12.04.04**: update and download links in the header point at Greasy Fork.
 - **2026.12.04.03**: install and updates now come from Greasy Fork only. Header links changed; no code changes.

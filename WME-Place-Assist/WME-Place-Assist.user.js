@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Place Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.04.05
+// @version      2026.12.04.06
 // @description  Floating bar that flags Waze places on screen with permanently closed or far-away Google links, and highway mile marker places, with one-click staged delete or removal of just the bad link.
 // @author       TxAgBQ
 // @homepageURL  https://greasyfork.org/en/scripts/609091-wme-place-assist
@@ -26,7 +26,7 @@
 
   const SCRIPT_ID = 'wme-place-assist';
   const SCRIPT_NAME = 'WME Place Assist';
-  const VERSION = '2026.12.04.05';
+  const VERSION = '2026.12.04.06';
   const LOOKUP_CONCURRENCY = 4;
   const FAR_METERS = 400;         // a Google link farther than this from the Waze place is a likely wrong match
   const FAR_CHECKED_METERS = 1000; // review rows whose only problem is a far link start checked beyond this
@@ -526,7 +526,8 @@
     .wpa-side { padding: 8px; font-size: 13px; }
     .wpa-side > div, .wpa-side > label { margin-bottom: 8px; display: block; }
     .wpa-side-title { font-weight: 600; }
-    .wpa-side button { cursor: pointer; padding: 2px 8px; margin-left: 4px; }
+    .wpa-side button { cursor: pointer; padding: 2px 8px; margin: 0 6px 0 0; }
+    .wpa-muted { color: #666; font-size: 12px; margin: 2px 0 6px; }
     .wpa-version { color: #999; font-size: 10px; }
   `;
 
@@ -715,14 +716,16 @@
     let confirmReset = false;
 
     function render() {
-      const totalLine = el('div', {},
-        el('span', { text: `Places fixed with Place Assist: ${readTotal()} since ${readTotalStart()} (this site)` }),
+      const totalLine = el('div', { class: 'wpa-total' },
+        el('div', {}, document.createTextNode('Places fixed: '), el('b', { text: String(readTotal()) })),
+        el('div', { class: 'wpa-muted', text: `Counting since ${readTotalStart()}` }),
         confirmReset
-          ? el('span', {},
-            document.createTextNode(' Reset to 0?'),
+          ? el('div', { class: 'wpa-row-btns' },
+            document.createTextNode('Reset count to 0? '),
             el('button', { type: 'button', text: 'Yes', onclick: () => { resetTotal(); confirmReset = false; render(); } }),
             el('button', { type: 'button', text: 'Cancel', onclick: () => { confirmReset = false; render(); } }))
-          : el('button', { type: 'button', text: 'Reset', onclick: () => { confirmReset = true; render(); } }));
+          : el('div', { class: 'wpa-row-btns' },
+            el('button', { type: 'button', text: 'Reset count', onclick: () => { confirmReset = true; render(); } })));
 
       root.replaceChildren(
         el('div', { class: 'wpa-side-title', text: 'Place Assist' }),
