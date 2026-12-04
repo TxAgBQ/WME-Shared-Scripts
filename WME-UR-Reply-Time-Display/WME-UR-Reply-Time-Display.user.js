@@ -2,7 +2,7 @@
 // @name         WME UR Reply Time Display
 // @author       TxAgBQ
 // @namespace    https://greasyfork.org/en/users/820296-txagbq/
-// @version      2026.12.03.02
+// @version      2026.12.04.01
 // @description  Appends 12-hour AM/PM times to UR replies, adds day of week to header dates, and displays exact relative hours up to 96 hr.
 // @license      MIT
 // @homepageURL  https://greasyfork.org/en/scripts/594457-wme-ur-reply-time-display
@@ -123,8 +123,11 @@
 
     const ownSessionCache = {};
     const inFlight = {};
-    function prefetchSession(urId) {
-      if (ownSessionCache[urId] || inFlight[urId]) return;
+    const lastFetch = {};
+    function prefetchSession(urId, refresh) {
+      if (inFlight[urId] || (ownSessionCache[urId] && !refresh)) return;
+      if (refresh && Date.now() - (lastFetch[urId] || 0) < 1000) return;
+      lastFetch[urId] = Date.now();
       inFlight[urId] = true;
       wmeSDK.DataModel.MapUpdateRequests.getUpdateRequestDetails({ mapUpdateRequestId: urId })
         .then(function (details) {
@@ -195,6 +198,8 @@
 
       // 2. Process Comment Spans and URC-E relative tags
       const dateSpans = document.querySelectorAll('.comment-title span.date');
+      // More replies on screen than we saved (one was just posted): read them again
+      if (dateSpans.length > comments.length) prefetchSession(urId, true);
       if (dateSpans.length > 0) {
         dateSpans.forEach((span, index) => {
           const comment = comments[index];
