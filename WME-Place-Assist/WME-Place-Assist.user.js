@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Place Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.04.03
+// @version      2026.12.04.04
 // @description  Floating bar that flags Waze places on screen with permanently closed or far-away Google links, and highway mile marker places, with one-click staged delete or removal of just the bad link.
 // @author       TxAgBQ
 // @homepageURL  https://greasyfork.org/en/scripts/609091-wme-place-assist
@@ -14,6 +14,8 @@
 // @exclude      https://www.waze.com/user/editor*
 // @grant        none
 // @license      MIT
+// @updateURL    https://update.greasyfork.org/scripts/609091/WME%20Place%20Assist.meta.js
+// @downloadURL  https://update.greasyfork.org/scripts/609091/WME%20Place%20Assist.user.js
 // ==/UserScript==
 
 /* global google */
@@ -24,7 +26,7 @@
 
   const SCRIPT_ID = 'wme-place-assist';
   const SCRIPT_NAME = 'WME Place Assist';
-  const VERSION = '2026.12.04.03';
+  const VERSION = '2026.12.04.04';
   const LOOKUP_CONCURRENCY = 4;
   const FAR_METERS = 400;         // a Google link farther than this from the Waze place is a likely wrong match
   const FAR_CHECKED_METERS = 1000; // review rows whose only problem is a far link start checked beyond this

@@ -32,6 +32,7 @@ Install it from [Greasy Fork](https://greasyfork.org/en/scripts/609091-wme-place
 
 ## Changelog
 
+- **2026.12.04.04**: update and download links in the header point at Greasy Fork.
 - **2026.12.04.03**: install and updates now come from Greasy Fork only. Header links changed; no code changes.
 - **2026.12.04.02**: moved to the WME-Shared-Scripts repo; update and download links changed. No code changes.
 - **2026.12.04.01**: a place where every link is bad (closed or far, any mix) is now red and deleted, instead of going to review.
