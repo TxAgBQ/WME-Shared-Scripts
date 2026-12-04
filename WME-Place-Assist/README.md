@@ -16,7 +16,7 @@ A small floating bar flags Waze places on your screen that are linked to Google 
 - The bar is draggable (grab the dots on the left), and its position and minimized state are remembered.
 - **Minimize** (the minus) turns it into a round button in WME's right-hand button column and **pauses scanning**. Click the round button to restore it and resume.
 
-The sidebar tab keeps a running total of places fixed with the tool (deletions and link removals, counted when staged; undoing in WME does not subtract), an auto-scan on/off switch, and a reset for the bar position.
+The sidebar tab keeps a running total of places fixed with the tool (deletions and link removals, counted when staged; undoing in WME does not subtract) along with the date it started counting, which changes to today when you press Reset, an auto-scan on/off switch, and a reset for the bar position.
 
 ## Notes
 
@@ -32,6 +32,7 @@ Install it from [Greasy Fork](https://greasyfork.org/en/scripts/609091-wme-place
 
 ## Changelog
 
+- **2026.12.04.05**: the running total shows the date it started counting. Reset starts a new count with today's date.
 - **2026.12.04.04**: update and download links in the header point at Greasy Fork.
 - **2026.12.04.03**: install and updates now come from Greasy Fork only. Header links changed; no code changes.
 - **2026.12.04.02**: moved to the WME-Shared-Scripts repo; update and download links changed. No code changes.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Place Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.04.04
+// @version      2026.12.04.05
 // @description  Floating bar that flags Waze places on screen with permanently closed or far-away Google links, and highway mile marker places, with one-click staged delete or removal of just the bad link.
 // @author       TxAgBQ
 // @homepageURL  https://greasyfork.org/en/scripts/609091-wme-place-assist
@@ -26,7 +26,7 @@
 
   const SCRIPT_ID = 'wme-place-assist';
   const SCRIPT_NAME = 'WME Place Assist';
-  const VERSION = '2026.12.04.04';
+  const VERSION = '2026.12.04.05';
   const LOOKUP_CONCURRENCY = 4;
   const FAR_METERS = 400;         // a Google link farther than this from the Waze place is a likely wrong match
   const FAR_CHECKED_METERS = 1000; // review rows whose only problem is a far link start checked beyond this
@@ -34,6 +34,7 @@
   const SCAN_DEBOUNCE_MS = 700;   // wait for the map to settle before scanning
   const POPUP_WIDTH = 300;        // keep in sync with .wpa-popup width in the CSS
   const TOTAL_KEY = 'wme-place-assist.deleted-total';
+  const TOTAL_START_KEY = 'wme-place-assist.total-start'; // YYYY-MM-DD the current total began counting
   const UI_KEY = 'wme-place-assist.ui';             // { minimized, x, y }
   const AUTOSCAN_KEY = 'wme-place-assist.autoscan'; // '0' = off
 
@@ -303,8 +304,29 @@
     return readTotal();
   }
 
+  function todayIso() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  // Start date of the running total. An existing total with no date yet starts counting from today.
+  function readTotalStart() {
+    try {
+      let v = localStorage.getItem(TOTAL_START_KEY);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v || '')) { v = todayIso(); localStorage.setItem(TOTAL_START_KEY, v); }
+      const [y, m, d] = v.split('-').map(Number);
+      return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    } catch (e) {
+      return '';
+    }
+  }
+
   function resetTotal() {
-    try { localStorage.removeItem(TOTAL_KEY); } catch (e) { /* storage unavailable */ }
+    try {
+      localStorage.removeItem(TOTAL_KEY);
+      localStorage.setItem(TOTAL_START_KEY, todayIso()); // a reset starts a new count today
+    } catch (e) { /* storage unavailable */ }
   }
 
   // ---------------------------------------------------------------------------
@@ -694,7 +716,7 @@
 
     function render() {
       const totalLine = el('div', {},
-        el('span', { text: `Places fixed with Place Assist: ${readTotal()} (this site)` }),
+        el('span', { text: `Places fixed with Place Assist: ${readTotal()} since ${readTotalStart()} (this site)` }),
         confirmReset
           ? el('span', {},
             document.createTextNode(' Reset to 0?'),
