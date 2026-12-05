@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         WME UR Assist
 // @namespace    https://github.com/TxAgBQ/WME-Shared-Scripts
-// @version      2026.12.05.04
+// @version      2026.12.05.05
 // @description  Status icons and sticky notes on the UR panel and in the UR-MP list, red X after 72 hours with no Wazer reply, duplicate, school zone and traffic light flags, reply shortcut buttons, Next-UR keys, and a Full Scan link for UR-MP.
 // @author       TxAgBQ
 // @license      MIT
-// @homepageURL  https://github.com/TxAgBQ/WME-Shared-Scripts/tree/main/WME-UR-Assist
-// @supportURL   https://github.com/TxAgBQ/WME-Shared-Scripts/issues
-// @updateURL    https://github.com/TxAgBQ/WME-Shared-Scripts/raw/refs/heads/main/WME-UR-Assist/WME-UR-Assist.user.js
-// @downloadURL  https://github.com/TxAgBQ/WME-Shared-Scripts/raw/refs/heads/main/WME-UR-Assist/WME-UR-Assist.user.js
+// @homepageURL  https://greasyfork.org/scripts/609278-wme-ur-assist
+// @supportURL   https://greasyfork.org/scripts/609278-wme-ur-assist/feedback
+// @updateURL    https://update.greasyfork.org/scripts/609278/WME%20UR%20Assist.meta.js
+// @downloadURL  https://update.greasyfork.org/scripts/609278/WME%20UR%20Assist.user.js
 // @match        https://www.waze.com/editor*
 // @match        https://www.waze.com/*/editor*
 // @match        https://beta.waze.com/editor*

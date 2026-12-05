@@ -34,8 +34,8 @@ Some features can put a standard reply in the comment box when you open a report
 
 ## Install
 
-Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net/), then install from the Greasy Fork page (link in the repository's main README) or directly from [the script file](https://github.com/TxAgBQ/WME-Shared-Scripts/raw/refs/heads/main/WME-UR-Assist/WME-UR-Assist.user.js).
+Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net/), then install from [Greasy Fork](https://greasyfork.org/scripts/609278-wme-ur-assist).
 
 ## Changelog
 
-- **2026.12.05.04**: first shared version.
+- **2026.12.05.05**: first shared version.
