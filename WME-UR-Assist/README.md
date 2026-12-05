@@ -38,6 +38,7 @@ Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net
 
 ## Changelog
 
+- **2026.12.05.09**: the camera, train and stop sign icon tooltips now match the automatic reply switch.
 - **2026.12.05.08**: click the popcorn to dismiss the automatic one for a report (click again to bring it back).
 - **2026.12.05.07**: removed a personal editor list from the shared copy.
 - **2026.12.05.06**: lane guidance flag.

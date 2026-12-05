@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME UR Assist
 // @namespace    https://github.com/TxAgBQ/WME-Shared-Scripts
-// @version      2026.12.05.08
+// @version      2026.12.05.09
 // @description  Status icons and sticky notes on the UR panel and in the UR-MP list, red X after 72 hours with no Wazer reply, duplicate, school zone, traffic light and lane guidance flags, reply shortcut buttons, Next-UR keys, and a Full Scan link for UR-MP.
 // @author       TxAgBQ
 // @license      MIT
@@ -774,7 +774,8 @@
   }
   const autoTitle = a => `${a.rule.label} – ${a.state === 'review' ? 'the reporter added comments, review it'
     : a.rule.id === 'camera' && settings.autoSendCameras ? 'sent automatically and marked Not identified (or your standard reply goes in if you open it first)'
-    : 'your standard reply goes in when you open it'}`;
+    : settings.autoFillReplies ? 'your standard reply goes in when you open it'
+    : 'click this icon to put your standard reply in the comment box'}`;
  
   // What shows for a UR, in order:
   //   ! priority always first · duplicate, or camera/train, replaces everything else ·
