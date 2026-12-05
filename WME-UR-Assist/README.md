@@ -12,6 +12,7 @@ A Waze Map Editor userscript by TxAgBQ for people who work a lot of update reque
 - **Reply shortcut buttons** (General error, Destination issue) in the UR panel's Shortcuts section, or just above the comment box when there is no such section. A click adds that reply from your URC-E sheet to the comment box after anything you already typed. You press Send.
 - **Next row keys**: `]` and `[` go to the next and previous row in the UR-MP list.
 - **Full Scan**: a link in UR-MP's SCAN row that runs the scan areas you tick, one after the other. The areas are read from UR-MP, so ones you added yourself are listed too. Ticks are in the UR Assist tab.
+- **On/off per feature**: the UR Assist tab has a checkbox for each automatic icon or flag (camera, train and stop sign replies, school zone, traffic light, lane guidance, duplicates, popcorn, red X, blue circle).
 - Keeps the UR-MP list where you were after closing a report, and shows ages in hours.
 
 ## Set up
@@ -38,6 +39,7 @@ Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net
 
 ## Changelog
 
+- **2026.12.05.10**: each automatic icon and flag has its own on/off checkbox in the UR Assist tab.
 - **2026.12.05.09**: the camera, train and stop sign icon tooltips now match the automatic reply switch.
 - **2026.12.05.08**: click the popcorn to dismiss the automatic one for a report (click again to bring it back).
 - **2026.12.05.07**: removed a personal editor list from the shared copy.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME UR Assist
 // @namespace    https://github.com/TxAgBQ/WME-Shared-Scripts
-// @version      2026.12.05.09
+// @version      2026.12.05.10
 // @description  Status icons and sticky notes on the UR panel and in the UR-MP list, red X after 72 hours with no Wazer reply, duplicate, school zone, traffic light and lane guidance flags, reply shortcut buttons, Next-UR keys, and a Full Scan link for UR-MP.
 // @author       TxAgBQ
 // @license      MIT
@@ -132,6 +132,21 @@
  
   // Standard replies filled in (and camera replies sent) on their own. A shared build turns this off by default.
   const DEFAULT_AUTO_REPLIES = false;
+  // Each automatic icon or flag can be switched off on its own (UR Assist tab). featOff holds the ids that are off.
+  const FEATURES = [
+    { id: 'camera', label: 'Camera reports: icon and standard reply' },
+    { id: 'train', label: 'Train on the tracks: icon and standard reply' },
+    { id: 'stopsign', label: 'Stop sign reports: icon and standard reply' },
+    { id: 'schoolzone', label: 'School zone flag' },
+    { id: 'trafficlight', label: 'Missing traffic light flag' },
+    { id: 'laneguidance', label: 'Lane guidance flag' },
+    { id: 'dupes', label: 'Duplicate detection' },
+    { id: 'popcorn', label: 'Popcorn (another editor replied or filed it)' },
+    { id: 'overdue', label: 'Red X (no Wazer reply in 72 hours)' },
+    { id: 'seen', label: 'Blue circle (looked at it)' },
+  ];
+  const feat = id => !(GM_getValue('featOff', {}) || {})[id];
+  const setFeat = (id, on) => { const o = { ...(GM_getValue('featOff', {}) || {}) }; if (on) delete o[id]; else o[id] = true; GM_setValue('featOff', o); };
   const settings = {
     get sheetId() { return GM_getValue('sheetId', DEFAULT_SHEET_ID); },
     set sheetId(v) { GM_setValue('sheetId', v); },
@@ -663,7 +678,7 @@
   const SEEN_MS = 3000;
   const SEEN_TITLE = 'Looked at it, nothing to do (set automatically)';
   const HIDES_SEEN = ['mapwork', 'closure', 'maybeclosure', 'asked', 'watching', 'dupe'];
-  const circleOn = f => (f.includes(SEEN) || f.includes('waiting')) && !HIDES_SEEN.some(x => f.includes(x)); // 'waiting' = old manual circle
+  const circleOn = f => feat('seen') && (f.includes(SEEN) || f.includes('waiting')) && !HIDES_SEEN.some(x => f.includes(x)); // 'waiting' = old manual circle
   const keepOnClear = f => f === 'priority' || f === SEEN || isUrmpMarker(f);
  
   const Seen = {
@@ -716,6 +731,7 @@
  
   // Closures (red or amber) also time out when nobody has commented at all: 72 hours from when it was reported
   function overdueFor(info, comments, reportedOn) {
+    if (!feat('overdue')) return false;
     if (noReply(comments)) return true;
     const f = info?.flags || [];
     if (comments.length || !reportedOn || !(f.includes('closure') || f.includes('maybeclosure'))) return false;
@@ -733,7 +749,7 @@
   // Automatic popcorn: another editor has replied and you never have
   // Also when an editor (rank 2-6 after the name, never Map_Team) filed the report itself, with or without comments (EditorReport below)
   function autoPopcorn(comments, urId) {
-    return !!myName && !comments.some(c => c.role === 'me') && !(urId != null && urStore[urId]?.flags?.includes(POP_OFF)) &&
+    return feat('popcorn') && !!myName && !comments.some(c => c.role === 'me') && !(urId != null && urStore[urId]?.flags?.includes(POP_OFF)) &&
       (comments.some(c => c.role === 'editor') || (urId != null && !!urStore[urId]?.flags?.includes(EDITOR_REPORT)));
   }
   const POPCORN_AUTO_TITLE = 'Another editor reported or replied and you haven\'t – watching';
@@ -767,7 +783,7 @@
   function autoState(description, comments) {
     const code = reportCode(description);
     const rule = AUTO_RULES.find(r => r.test(code, String(description)));
-    if (!rule) return null;
+    if (!rule || !feat(rule.id)) return null;
     if (comments.some(c => c.role === 'reporter')) return { rule, state: 'review' };
     if (comments.some(c => c.role === 'editor' || c.role === 'me')) return null;
     return { rule, state: 'auto' };
@@ -1647,6 +1663,7 @@
   function makeAutoFlag({ flag, marker, label, is }) {
     return {
       flag(items) {
+        if (!feat(flag)) return;   // switched off in the UR Assist tab
         let n = 0;
         for (const [id, desc] of items) {
           const cur = urInfo(id);
@@ -2283,6 +2300,7 @@
     // Back-to-back reports (same rule as below, minus the reporter check, which WME can't give for a report it hasn't loaded)
     // where at least one of the two isn't loaded on the map, so the full check can't see the pair. Only a heads-up.
     findCandidates() {
+      if (!feat('dupes')) { if (this.possible.size) { this.possible = new Map(); Strip.update(); } return; }
       const list = UrmpBL.cands;
       if (!list || !this.loaded) return;
       const found = new Map();
@@ -2341,6 +2359,7 @@
     },
  
     async scan() {
+      if (!feat('dupes')) return;
       if (this.running) return;
       this.running = true;
       try {
@@ -3062,6 +3081,10 @@
         el('label', { class: 'ua-row' },
           el('input', { type: 'checkbox', checked: settings.autoSendCameras, onchange: e => { settings.autoSendCameras = e.target.checked; AutoSend.status(''); Strip.update(); if (e.target.checked) AutoSend.refresh(); } }),
           `Answer camera reports automatically: when you open one, post your sheet's camera reply, mark it Not identified and open the next row (${AUTO_SEND_MIN_AGE_MIN}+ minutes old, only when nobody but Map Team has commented). Uncheck to stop.`),
+        el('div', { class: 'ua-muted', style: 'margin-top:6px' }, 'Automatic icons and flags. Uncheck one to stop it. Icons already set stay until you clear them.'),
+        ...FEATURES.map(f => el('label', { class: 'ua-row' },
+          el('input', { type: 'checkbox', checked: feat(f.id), onchange: e => { setFeat(f.id, e.target.checked); Strip.update(); if (e.target.checked) { try { AutoFlags.scan(); Dupes.scan(); } catch (err) { /* not ready yet */ } } } }),
+          f.label)),
         el('label', { class: 'ua-row' },
           el('input', { type: 'checkbox', checked: settings.ageHours, onchange: e => { settings.ageHours = e.target.checked; Strip.update(); } }),
           `Show hours (up to ${AGE_HOURS_UP_TO} h) instead of days in UR-MP's age column`),
