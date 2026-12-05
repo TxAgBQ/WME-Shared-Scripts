@@ -38,6 +38,7 @@ Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net
 
 ## Changelog
 
+- **2026.12.05.08**: click the popcorn to dismiss the automatic one for a report (click again to bring it back).
 - **2026.12.05.07**: removed a personal editor list from the shared copy.
 - **2026.12.05.06**: lane guidance flag.
 - **2026.12.05.05**: first shared version.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME UR Assist
 // @namespace    https://github.com/TxAgBQ/WME-Shared-Scripts
-// @version      2026.12.05.07
+// @version      2026.12.05.08
 // @description  Status icons and sticky notes on the UR panel and in the UR-MP list, red X after 72 hours with no Wazer reply, duplicate, school zone, traffic light and lane guidance flags, reply shortcut buttons, Next-UR keys, and a Full Scan link for UR-MP.
 // @author       TxAgBQ
 // @license      MIT
@@ -733,7 +733,7 @@
   // Automatic popcorn: another editor has replied and you never have
   // Also when an editor (rank 2-6 after the name, never Map_Team) filed the report itself, with or without comments (EditorReport below)
   function autoPopcorn(comments, urId) {
-    return !!myName && !comments.some(c => c.role === 'me') &&
+    return !!myName && !comments.some(c => c.role === 'me') && !(urId != null && urStore[urId]?.flags?.includes(POP_OFF)) &&
       (comments.some(c => c.role === 'editor') || (urId != null && !!urStore[urId]?.flags?.includes(EDITOR_REPORT)));
   }
   const POPCORN_AUTO_TITLE = 'Another editor reported or replied and you haven\'t – watching';
@@ -803,7 +803,7 @@
           if (s.id === 'waiting') { if (circleOn(flags) && !popcorn && !blacklisted) out.push(icon('waiting', SEEN_TITLE)); }
           else if ((s.id === 'schoolzone' || s.id === 'trafficlight' || s.id === 'laneguidance') && flags.includes(s.id)) out.push(clearableIcon(s.id, ({ schoolzone: 'School zone', trafficlight: 'Missing traffic light', laneguidance: 'Lane guidance' })[s.id] + ' – click to clear', s.id));
           else if (flags.includes(s.id)) out.push(icon(s.id, s.label));
-          else if (s.id === 'watching' && popcorn) out.push(icon('watching', POPCORN_AUTO_TITLE));
+          else if (s.id === 'watching' && popcorn) out.push(clearableIcon('watching', POPCORN_AUTO_TITLE + ' (click to dismiss)', 'popcorn'));
         }
         if (blacklisted) out.push(icon('blacklist', BL_TITLE));
       }
@@ -1085,9 +1085,10 @@
   // (hidden markers that travel with a report: UR-MP's blacklist, visited, read count, and "an editor filed this report")
   const EDITOR_REPORT = 'edrep';
   const TL_CHECKED = 'tlchk';  // hidden marker: the traffic light check already ran for this report
+  const POP_OFF = 'pcoff';     // hidden marker: you dismissed the automatic popcorn on this report (click the popcorn to dismiss or bring it back)
   const LG_CHECKED = 'lgchk';  // hidden marker: the lane guidance check already ran for this report
   const SZ_CHECKED = 'szchk';  // hidden marker: the school zone check already ran for this report (so a flag you cleared stays cleared)
-  const isUrmpMarker = f => f === BL_ON || f === BL_OFF || f === READ_VIS || f === EDITOR_REPORT || f === SZ_CHECKED || f === TL_CHECKED || f === LG_CHECKED || String(f).startsWith(READ_LV);
+  const isUrmpMarker = f => f === BL_ON || f === BL_OFF || f === READ_VIS || f === EDITOR_REPORT || f === SZ_CHECKED || f === TL_CHECKED || f === LG_CHECKED || f === POP_OFF || String(f).startsWith(READ_LV);
   const lvOf = v => Math.max(0, ...(v?.flags || []).filter(f => String(f).startsWith(READ_LV)).map(f => Number(String(f).slice(READ_LV.length)) || 0));
   const visOf = v => !!v?.flags?.includes(READ_VIS);
   const markerSig = flags => (flags || []).filter(isUrmpMarker).sort().join(',');
@@ -1101,6 +1102,7 @@
     if (!out.includes(SZ_CHECKED) && o.includes(SZ_CHECKED)) out.push(SZ_CHECKED);
     if (!out.includes(TL_CHECKED) && o.includes(TL_CHECKED)) out.push(TL_CHECKED);
     if (!out.includes(LG_CHECKED) && o.includes(LG_CHECKED)) out.push(LG_CHECKED);
+    if (!out.includes(POP_OFF) && o.includes(POP_OFF)) out.push(POP_OFF);
     const lv = Math.max(lvOf({ flags: w }), lvOf({ flags: o }));
     if (lv > 0) out.push(READ_LV + lv);
     if (!out.includes(BL_ON) && !out.includes(BL_OFF)) {
@@ -1694,6 +1696,7 @@
     e.preventDefault();
     e.stopPropagation();
     const cur = urInfo(id);
+    if (ic.dataset.clear === 'popcorn') { saveUrInfo(id, { ...cur, flags: [...cur.flags.filter(f => f !== POP_OFF), POP_OFF] }); return; }   // the automatic popcorn: dismissed for this report
     saveUrInfo(id, { ...cur, flags: cur.flags.filter(f => f !== ic.dataset.clear) });
     if (ic.dataset.clear === 'dupe' || ic.dataset.clear === 'dupeMaybe') Dupes.unstick(id);   // same as clicking the Duplicate button off: forgotten, and not flagged again
   }, true);
@@ -2731,7 +2734,10 @@
           e.stopPropagation();
           const cur = urInfo(id);
           // The circle button clears your other statuses (the red ! stays) and puts the looked-at circle back
-          const flags = s.id === 'waiting' ? [...new Set([...cur.flags.filter(keepOnClear), SEEN])]
+          const autoPop = s.id === 'watching' && !cur.flags.includes('watching') && !cur.flags.includes(POP_OFF) && this.loadedId === id && autoPopcorn(this.comments, id);
+          const flags = autoPop ? [...cur.flags, POP_OFF]   // the automatic popcorn is showing: a click dismisses it
+            : s.id === 'watching' && !cur.flags.includes('watching') && cur.flags.includes(POP_OFF) ? cur.flags.filter(f => f !== POP_OFF)   // dismissed: a click brings it back
+            : s.id === 'waiting' ? [...new Set([...cur.flags.filter(keepOnClear), SEEN])]
             : cur.flags.includes(s.id) ? cur.flags.filter(f => f !== s.id) : [...cur.flags, s.id];
           saveUrInfo(id, { ...cur, flags });
           if (s.id === DUPE_FLAG && !flags.includes(DUPE_FLAG)) Dupes.unstick(id);   // you unflagged it
@@ -2776,7 +2782,7 @@
         const autoOn = (s === 'watching' && popcorn && !info.flags.includes(s)) || circle;
         b.classList.toggle('on', (s !== 'waiting' && info.flags.includes(s)) || autoOn);
         b.classList.toggle('auto', autoOn);
-        b.title = s === 'waiting' ? STATUS_LABEL[s] : autoOn ? `${POPCORN_AUTO_TITLE} (set automatically)` : STATUS_LABEL[s];
+        b.title = s === 'waiting' ? STATUS_LABEL[s] : autoOn ? `${POPCORN_AUTO_TITLE} (set automatically; click to dismiss)` : STATUS_LABEL[s];
       }
       const bs = bar.querySelector('.ua-bl');
       if (bs.dataset.k !== (blacklisted ? '1' : '')) {
