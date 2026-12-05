@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME UR Assist
 // @namespace    https://github.com/TxAgBQ/WME-Shared-Scripts
-// @version      2026.12.05.06
+// @version      2026.12.05.07
 // @description  Status icons and sticky notes on the UR panel and in the UR-MP list, red X after 72 hours with no Wazer reply, duplicate, school zone, traffic light and lane guidance flags, reply shortcut buttons, Next-UR keys, and a Full Scan link for UR-MP.
 // @author       TxAgBQ
 // @license      MIT
@@ -2610,14 +2610,7 @@
   // Editors whose username is missing in WME (so the panel shows no name) but whose reports are recognised by their phone,
   // vehicle, language and route settings. Matched only when the report has no username or user number of its own.
   // Add more as { name, rank, test(prefs) } entries.
-  const KNOWN_REPORTERS = [
-    {
-      name: 'juliansean', rank: 5,
-      test: p => p.os === 'CARPLAY' && p.vehicleType === 'PRIVATE' && p.hasEv === true && p.unpavedRoads === 'ALLOW' && p.language === 'eng' &&
-        ['epass-us', 'ez-tag-express-us', 'ezpass-us-ma', 'ezpass-us-nj', 'ezpass-us-ny', 'ezpass-us-pa', 'harriseztag-us', 'ipass-us', 'txtagtoll-us']
-          .every(x => (p.activeHovSubscriptions || []).includes(x)),
-    },
-  ];
+  const KNOWN_REPORTERS = [];
   function knownReporterOf(u) {
     try {
       const p = u?.userPreferences;
