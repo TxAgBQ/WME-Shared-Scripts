@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.03.02
+// @version      2026.12.04.02
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -36,7 +36,10 @@
  *     below the lock goal, or its routing differs from the +1 routing that every named frontage segment shares.
  *   - Lock goal is L5, or the editor's own maximum rank if that is lower. It never lowers a lock.
  *   - Outside the project scope (no left | left) the lock is still checked: Street L1, Primary Street L2,
- *     Ramp / Minor / Major L5 at least.
+ *     Minor Hwy L3, Major Hwy L4, Ramp L4, Freeway L5 at least.
+ *   - Speed limit, in or out of scope: when every segment into the turnaround and every segment out of it have the
+ *     same limit, the turnaround gets it. A Ramp turnaround carries none: an existing
+ *     one is cleared, in or out of scope, a put-back to Ramp included.
  *   - Apply changes the checked rows only, then closes the list. It does NOT save; you save in WME.
  *
  * Look and feel copies WME Place Assist / WME Segment Importer: a draggable top-bar card with a
@@ -78,7 +81,7 @@
         // "immediate" left | left. leftMin: a turn this far left or more counts as one of the lefts.
         // maxMeters: how far the search goes. A route whose first left is within longFirstLeft may run on to longMeters
         // (a long frontage road back after the second left).
-        leftLeft: { maxMeters: 800, longMeters: 1200, longFirstLeft: 525, maxDepth: 16, maxVisits: 15000, minTotal: -245, maxTotal: -115, maxCross: 500, leftMin: -15 },
+        leftLeft: { maxMeters: 800, longMeters: 1200, longFirstLeft: 525, maxDepth: 16, maxVisits: 15000, minTotal: -245, maxTotal: -115, maxCross: 550, leftMin: -15 },
                    // instruction the turn into a turnaround should carry
         tailMaxSegments: 2,             // up to this many plain-node continuation segments are added to each chain
         tailMaxMeters: 300,             // and only if each one is this short or shorter
@@ -622,22 +625,98 @@
     }
 
     // One result per turnaround (a single segment, or a chain of Turnaround segments).
-    // A turnaround with nothing to copy is outside the scope: only a lock below the minimum is raised. null = nothing low.
+    // ---------- speed limit ----------
+    // In or out of the project scope: if every segment into the turnaround and every segment out of it have the same
+    // speed limit (in the direction of travel), the turnaround gets that exact value. If they differ, or any has none,
+    // it is left alone. A Ramp carries no speed limit, so none is copied onto one. Returns only what has to change.
+    async function slChanges(members) {
+        if (!updateSL || !members.every((m) => m.isAtoB !== m.isBtoA)) return [];   // one-way only
+        const idSet = new Set(members.map((m) => m.id));
+        const ins = [], outs = [];
+        for (const m of members) {
+            // a one-way turnaround is entered at its start and left at its end
+            const start = m.isAtoB ? m.fromNodeId : m.toNodeId;
+            const end = m.isAtoB ? m.toNodeId : m.fromNodeId;
+            for (const [node, turns, key, list] of [
+                [start, await sdk.DataModel.Turns.getTurnsToSegment({ segmentId: m.id }), 'fromSegmentId', ins],
+                [end, await sdk.DataModel.Turns.getTurnsFromSegment({ segmentId: m.id }), 'toSegmentId', outs],
+            ]) {
+                for (const t of turns) {
+                    if (!t.isAllowed || idSet.has(t[key])) continue;
+                    const seg = await sdk.DataModel.Segments.getById({ segmentId: t[key] });
+                    if (!seg) return [];                                            // not loaded: do not guess
+                    if (seg.fromNodeId !== node && seg.toNodeId !== node) continue;
+                    const towardNode = list === ins;
+                    list.push((seg.toNodeId === node) === towardNode ? seg.fwdSpeedLimit : seg.revSpeedLimit);
+                }
+            }
+        }
+        const all = [...ins, ...outs];
+        if (!ins.length || !outs.length || all.some((v) => !v) || new Set(all).size !== 1) return [];
+        const out = [];
+        for (const m of members) {
+            const field = m.isAtoB ? 'fwdSpeedLimit' : 'revSpeedLimit';
+            if (m[field] !== all[0]) out.push({ id: m.id, changes: { [field]: all[0] } });
+        }
+        return out;
+    }
+    // A Ramp turnaround carries no speed limit, in or out of scope: clear what is set on each segment that is, or is
+    // about to be, a Ramp. typeOf gives the type the segment will have.
+    function rampClears(members, typeOf) {
+        if (!updateSL || !slClearOk) return [];
+        const out = [];
+        for (const m of members) {
+            if (typeOf(m) !== CFG.rampType) continue;
+            const changes = {};
+            for (const k of ['fwdSpeedLimit', 'revSpeedLimit']) if (m[k]) changes[k] = null;
+            if (Object.keys(changes).length) out.push({ id: m.id, changes });
+        }
+        return out;
+    }
+    // adds the changes in extra to list, one entry per segment
+    function mergeChanges(list, extra) {
+        for (const e of extra) {
+            const p = list.find((x) => x.id === e.id);
+            if (p) Object.assign(p.changes, e.changes); else list.push({ id: e.id, changes: { ...e.changes } });
+        }
+        return list;
+    }
+    const speedOf = (list) => { for (const p of list) { const v = p.changes.fwdSpeedLimit || p.changes.revSpeedLimit; if (v) return v; } return null; };
+    const mph = (kmh) => Math.round(kmh / 1.609344);
+    // only locks and speed limits: not a project change, so a companion is not told about it
+    const isMinorOnly = (list) => list.every((p) => Object.keys(p.changes).every((k) => ['lockRank', 'fwdSpeedLimit', 'revSpeedLimit'].includes(k)));
+
+    // A turnaround with nothing to copy is outside the scope: only a low lock and the speed limit are fixed. null = neither.
     async function lowLockFix(res, members, why) {
         const ups = [];
         for (const seg of members) {
             const min = minLock(seg.roadType);
             if (min !== undefined && seg.lockRank < min) ups.push({ id: seg.id, changes: { lockRank: min } });
         }
+        const locks = ups.map((p) => p.changes.lockRank);
+        const isRamp = members.some((m) => m.roadType === CFG.rampType);
+        const sl = isRamp ? rampClears(members, (m) => m.roadType) : await slChanges(members);
+        mergeChanges(ups, sl);
         if (!ups.length) return null;
         for (const p of ups) if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: p.id }))) return review(res, "Can't edit (locked or outside area)");
-        const lock = 'L' + (Math.max(...ups.map((p) => p.changes.lockRank)) + 1);
         res.perSegment = ups;
         res.turnFixes = [];
         res.lockOnly = true;
-        res.chg = ['lock'];
-        res.want = [{ k: 'lock', v: lock }];
-        res.summary = (members.length > 1 ? members.length + ' segments · ' : '') + 'Lock: ' + lock + ' · ' + why;
+        res.chg = [];
+        res.want = [];
+        const parts = [];
+        if (locks.length) {
+            const lock = 'L' + (Math.max(...locks) + 1);
+            res.chg.push('lock'); res.want.push({ k: 'lock', v: lock }); parts.push('Lock: ' + lock);
+        }
+        if (sl.length) {
+            res.speedLimit = speedOf(sl);
+            res.slClear = isRamp;
+            res.chg.push('sl:' + (isRamp ? 'none' : mph(res.speedLimit)));
+            res.want.push({ k: 'sl', v: isRamp ? 'none' : 'SL ' + mph(res.speedLimit) });
+            parts.push('Speed limit: ' + (isRamp ? 'none' : mph(res.speedLimit) + ' mph'));
+        }
+        res.summary = (members.length > 1 ? members.length + ' segments · ' : '') + parts.join(' · ') + ' · ' + why;
         res.status = 'fix';
         return res;
     }
@@ -805,16 +884,33 @@
             // Going back to (or already) a Ramp: its entry turn must carry a U-turn instruction
             const endsRamp = members.every((m) => { const p = revert.find((x) => x.id === m.id); return (p && p.changes.roadType !== undefined ? p.changes.roadType : m.roadType) === CFG.rampType; });
             const uFix = endsRamp ? await uTurnFixesFor(members, idSet, namedIds) : [];
+            // Speed limit applies here too, judged on what each segment will be (never onto a Ramp)
+            const typeAfter = (m) => { const p = revert.find((x) => x.id === m.id); return p && p.changes.roadType !== undefined ? p.changes.roadType : m.roadType; };
+            const willBeRamp = members.some((m) => typeAfter(m) === CFG.rampType);
+            const sl = willBeRamp ? rampClears(members, typeAfter) : await slChanges(members);
+            const slSpeed = speedOf(sl);
+            const slValue = willBeRamp ? 'none' : slSpeed && mph(slSpeed);
+            const slWant = willBeRamp ? 'none' : 'SL ' + slValue;
+            const slText = sl.length ? 'Speed limit: ' + (willBeRamp ? 'none' : slValue + ' mph') : '';
+            const lockRanks = lockUps.map((p) => p.changes.lockRank);
+            if (sl.length) {
+                res.speedLimit = slSpeed;
+                res.slClear = willBeRamp;
+                mergeChanges(revert.length ? revert : lockUps, sl);
+            }
             if (!revert.length && lockUps.length && force !== 'putback') {
                 for (const p of lockUps) if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: p.id }))) return review(res, "Can't edit (locked or outside area)");
-                const lock = 'L' + (Math.max(...lockUps.map((p) => p.changes.lockRank)) + 1);
+                const lock = lockRanks.length ? 'L' + (Math.max(...lockRanks) + 1) : '';
                 res.perSegment = lockUps;
                 res.turnFixes = uFix;
                 res.lockOnly = !uFix.length;              // a companion (the Queue) is not told: a lock fix is not a project change
-                res.chg = uFix.length ? ['lock', 'turn'] : ['lock'];
-                res.want = [{ k: 'lock', v: lock }];
+                res.chg = [];
+                res.want = [];
+                if (lock) { res.chg.push('lock'); res.want.push({ k: 'lock', v: lock }); }
+                if (sl.length) { res.chg.push('sl:' + slValue); res.want.push({ k: 'sl', v: slWant }); }
+                if (uFix.length) res.chg.push('turn');
                 if (uFix.length) res.want.push({ k: 'turn', v: 'Turn: U-turn' });
-                res.summary = (ids.length > 1 ? ids.length + ' segments · ' : '') + 'Lock: ' + lock + (uFix.length ? ' · Turn: U-turn' : '') + ' · no left | left, type not changed';
+                res.summary = (ids.length > 1 ? ids.length + ' segments · ' : '') + [lock ? 'Lock: ' + lock : '', slText, uFix.length ? 'Turn: U-turn' : ''].filter(Boolean).join(' · ') + ' · no left | left, type not changed';
                 res.status = 'fix';
                 return res;
             }
@@ -843,6 +939,7 @@
                 res.want = [];
                 if (first.changes.roadType !== undefined) res.want.push({ k: 'type', v: first.changes.roadType });
                 if (first.changes.lockRank !== undefined) res.want.push({ k: 'lock', v: 'L' + (first.changes.lockRank + 1) });
+                if (sl.length) res.want.push({ k: 'sl', v: slWant });
                 for (const f of uFix) res.want.push({ k: 'turn', v: f.label });
                 res.reason = 'No left | left';
                 return res;
@@ -854,7 +951,8 @@
             res.turnFixes = uFix;
             res.revert = true;
             res.chg = uFix.length ? ['rev', 'turn'] : ['rev'];
-            res.summary = (ids.length > 1 ? ids.length + ' segments · ' : '') + 'Revert:' + backText + ' as of 1 Nov (no immediate left | left)';
+            if (sl.length) res.chg.push('sl:' + slValue);
+            res.summary = (ids.length > 1 ? ids.length + ' segments · ' : '') + 'Revert:' + backText + ' as of 1 Nov (no immediate left | left)' + (slText ? ' · ' + slText : '');
             res.status = 'fix';
             return res;
         }
@@ -915,7 +1013,6 @@
         // If several frontage segments enter the turnaround, a turn that is already U-turn settles it; with none
         // set and more than one candidate the script cannot tell which one, so that is left for a hand fix.
         const entryTurns = [];
-        const slFeeders = new Set(); // any segment legally feeding the turnaround, named or not (for the speed limit)
         let turnBlocked = false;
         for (const m of members) {
             const turns = await sdk.DataModel.Turns.getTurnsToSegment({ segmentId: m.id });
@@ -927,7 +1024,6 @@
                 const shared = feeder && [m.fromNodeId, m.toNodeId].find((n) => n === feeder.fromNodeId || n === feeder.toNodeId);
                 const legal = (m.isAtoB && m.isBtoA) || (m.isAtoB && shared === m.fromNodeId) || (m.isBtoA && shared === m.toNodeId);
                 if (!legal) continue;
-                if (t.isAllowed) slFeeders.add(t.fromSegmentId);
                 if (!namedIds.has(t.fromSegmentId)) continue;
                 if (!t.isAllowed) { turnBlocked = true; continue; }
                 entryTurns.push(t);
@@ -938,61 +1034,14 @@
         let turnAmbiguous = false;
         if (!hasUTurn && entryTurns.length === 1) turnFixes.push({ turnId: entryTurns[0].id, fromSegmentId: entryTurns[0].fromSegmentId, opCode: CFG.uTurnOpCode, label: 'Turn: U-turn' });
         else if (!hasUTurn && entryTurns.length > 1) turnAmbiguous = true;
-        const oneWay = members.every((m) => m.isAtoB !== m.isBtoA);
         res.turnFixes = turnFixes;
 
-        // Speed limit: if the segment feeding the turnaround and the segment it exits onto have the same speed
-        // limit, the turnaround gets that exact value. If they differ (or either has none), it is left alone.
-        // A turnaround that is a Ramp carries no speed limit: an existing one is cleared and none is copied.
-        if (updateSL && targetType === CFG.rampType && slClearOk) {
-            for (const m of members) {
-                const fields = ['fwdSpeedLimit', 'revSpeedLimit'].filter((k) => m[k]);
-                if (!fields.length) continue;
-                let p = res.perSegment.find((x) => x.id === m.id);
-                if (!p) { p = { id: m.id, changes: {} }; res.perSegment.push(p); }
-                for (const k of fields) p.changes[k] = null;
-                res.slClear = true;
-            }
-        }
-        if (updateSL && (leftLeft || up) && oneWay && slFeeders.size && targetType !== CFG.rampType) {
-            const feederIds = slFeeders;
-            const exitIds = new Set();
-            for (const m of members) {
-                for (const t of await sdk.DataModel.Turns.getTurnsFromSegment({ segmentId: m.id })) {
-                    if (!idSet.has(t.toSegmentId) && t.isAllowed) exitIds.add(t.toSegmentId);
-                }
-            }
-            // Every inbound and every outbound segment must carry the same speed limit, in the direction of travel.
-            const limits = new Set();
-            let missing = false;
-            for (const m of members) {
-                for (const id of feederIds) {
-                    const seg = await sdk.DataModel.Segments.getById({ segmentId: id });
-                    const node = [m.fromNodeId, m.toNodeId].find((n) => n === seg.fromNodeId || n === seg.toNodeId);
-                    if (!node) continue;
-                    const v = seg.toNodeId === node ? seg.fwdSpeedLimit : seg.revSpeedLimit;
-                    if (v) limits.add(v); else missing = true;
-                }
-                for (const id of exitIds) {
-                    const seg = await sdk.DataModel.Segments.getById({ segmentId: id });
-                    const node = [m.fromNodeId, m.toNodeId].find((n) => n === seg.fromNodeId || n === seg.toNodeId);
-                    if (!node) continue;
-                    const v = seg.fromNodeId === node ? seg.fwdSpeedLimit : seg.revSpeedLimit;
-                    if (v) limits.add(v); else missing = true;
-                }
-            }
-            if (exitIds.size && !missing && limits.size === 1) {
-                const sl = [...limits][0];
-                for (const m of members) {
-                    const field = m.isAtoB ? 'fwdSpeedLimit' : 'revSpeedLimit';
-                    if (m[field] !== sl) {
-                        let p = res.perSegment.find((x) => x.id === m.id);
-                        if (!p) { p = { id: m.id, changes: {} }; res.perSegment.push(p); }
-                        p.changes[field] = sl;
-                        res.speedLimit = sl;
-                    }
-                }
-            }
+        const clears = rampClears(members, (m) => (!leftLeft && !agc && !up ? m.roadType : targetType));
+        if (clears.length) { mergeChanges(res.perSegment, clears); res.slClear = true; }
+        const keepsRamp = !leftLeft && !agc && !up && members.some((m) => m.roadType === CFG.rampType);   // type not changed here
+        if (targetType !== CFG.rampType && !keepsRamp) {
+            const sl = await slChanges(members);
+            if (sl.length) { mergeChanges(res.perSegment, sl); res.speedLimit = speedOf(sl); }
         }
 
         if (!res.perSegment.length && !turnFixes.length) {
@@ -1007,7 +1056,7 @@
 
         const parts = [];
         const lockSet = Math.max(-1, ...res.perSegment.map((p) => (p.changes.lockRank === undefined ? -1 : p.changes.lockRank)));
-        res.lockOnly = !leftLeft && !agc && !up && !turnFixes.length && res.perSegment.every((p) => Object.keys(p.changes).join() === 'lockRank');
+        res.lockOnly = !leftLeft && !agc && !up && !turnFixes.length && isMinorOnly(res.perSegment);
         if (res.perSegment.some((p) => p.changes.roadType !== undefined)) parts.push('Type: ' + typeName(targetType));
         if (res.perSegment.some((p) => p.changes.lockRank !== undefined)) {
             parts.push('Lock: L' + (lockSet + 1) + (lockSet === userRank && userRank < CFG.targetLockRank ? ' (your max)' : ''));
@@ -1375,7 +1424,7 @@
         ui.slBox.type = 'checkbox';
         ui.slBox.checked = updateSL;
         opts.append(ui.slBox, document.createTextNode(' Update speed limits'));
-        opts.title = 'When on, a turnaround gets the speed limit its inbound and outbound segments share. When off, speed limits are never changed.';
+        opts.title = 'When on, a turnaround gets the speed limit its inbound and outbound segments share, in or out of scope. When off, speed limits are never changed.';
         ui.slBox.addEventListener('change', () => {
             updateSL = ui.slBox.checked;
             store.set('updateSL', updateSL);
