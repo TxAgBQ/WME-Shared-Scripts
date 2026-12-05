@@ -4,10 +4,10 @@ A Waze Map Editor userscript by TxAgBQ for people who work a lot of update reque
 
 ## What it does
 
-- **Status icons** in the UR panel header and as a column beside the UR-MP list: high priority, map work to do, closure, maybe closure, school zone, traffic light, "I asked a question", looked at, duplicate, popcorn. Click an icon to set or clear it.
+- **Status icons** in the UR panel header and as a column beside the UR-MP list: high priority, map work to do, closure, maybe closure, school zone, traffic light, lane guidance, "I asked a question", looked at, duplicate, popcorn. Click an icon to set or clear it.
 - **Sticky note** per UR (shows on hover in the list).
 - **Red X** on reports older than 72 hours with no Wazer reply.
-- **Flags set from the report text**, cleared with one click and never re-added once cleared: school zone reports, and reports about a new or missing traffic light.
+- **Flags set from the report text**, cleared with one click and never re-added once cleared: school zone reports, reports about a new or missing traffic light, and lane guidance reports (wrong lane, missing turn lane, bad lane arrows).
 - **Duplicates**: back-to-back reports from the same reporter are marked, and a faded dashed icon warns about a possible duplicate when only one of the two is loaded.
 - **Reply shortcut buttons** (General error, Destination issue) in the UR panel's Shortcuts section, or just above the comment box when there is no such section. A click adds that reply from your URC-E sheet to the comment box after anything you already typed. You press Send.
 - **Next row keys**: `]` and `[` go to the next and previous row in the UR-MP list.
@@ -38,4 +38,5 @@ Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net
 
 ## Changelog
 
+- **2026.12.05.06**: lane guidance flag.
 - **2026.12.05.05**: first shared version.

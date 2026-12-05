@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WME UR Assist
 // @namespace    https://github.com/TxAgBQ/WME-Shared-Scripts
-// @version      2026.12.05.05
-// @description  Status icons and sticky notes on the UR panel and in the UR-MP list, red X after 72 hours with no Wazer reply, duplicate, school zone and traffic light flags, reply shortcut buttons, Next-UR keys, and a Full Scan link for UR-MP.
+// @version      2026.12.05.06
+// @description  Status icons and sticky notes on the UR panel and in the UR-MP list, red X after 72 hours with no Wazer reply, duplicate, school zone, traffic light and lane guidance flags, reply shortcut buttons, Next-UR keys, and a Full Scan link for UR-MP.
 // @author       TxAgBQ
 // @license      MIT
 // @homepageURL  https://greasyfork.org/scripts/609278-wme-ur-assist
@@ -623,6 +623,7 @@
     closure: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6" fill="#d32f2f"/><rect x="3.6" y="6.8" width="8.8" height="2.4" fill="#fff"/></svg>',
     maybeclosure: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6" fill="#ffa000"/><rect x="3.6" y="6.8" width="8.8" height="2.4" fill="#fff"/></svg>',
     trafficlight: '<svg viewBox="0 0 16 16"><rect x="4.2" y="0.8" width="7.6" height="14.4" rx="2" fill="#222" stroke="#000" stroke-width="0.6"/><circle cx="8" cy="4" r="1.9" fill="#e53935"/><circle cx="8" cy="8" r="1.9" fill="#fbc02d"/><circle cx="8" cy="12" r="1.9" fill="#43a047"/></svg>',
+    laneguidance: '<svg viewBox="0 0 16 16"><rect x=".6" y=".6" width="14.8" height="14.8" rx="2.2" fill="#37474f"/><path d="M5.5 2V14M10.5 2V14" stroke="#fff" stroke-width=".7" stroke-dasharray="1.6 1.4" fill="none"/><path d="M8 2.2L10.4 5.2H8.9V13.6H7.1V5.2H5.6z" fill="#fff"/><path d="M3.1 13.6V9.6Q3.1 8.2 2 8.2" stroke="#fff" stroke-width="1.3" fill="none"/><path d="M.9 8.2L3 6.3V10.1z" fill="#fff"/><path d="M12.9 13.6V9.6Q12.9 8.2 14 8.2" stroke="#fff" stroke-width="1.3" fill="none"/><path d="M15.1 8.2L13 6.3V10.1z" fill="#fff"/></svg>',
     schoolzone: '<svg viewBox="0 0 16 16"><path d="M8 .9L15 5.4V15.1H1V5.4z" fill="#f7d417" stroke="#2b2b2b" stroke-width="1" stroke-linejoin="round"/><circle cx="5.4" cy="6.2" r="1.05" fill="#111"/><path d="M5.4 7.4L4.5 10.4L3.7 13M5.4 7.4L6.4 10.4L7 13M4.5 8.2L6.6 9" stroke="#111" stroke-width="1" stroke-linecap="round" fill="none"/><circle cx="10.1" cy="5.6" r="1.15" fill="#111"/><path d="M10.1 7L9.4 10.2L8.7 13M10.1 7L11 10.2L11.6 13M8.7 8.2L10.1 8.6L11.6 8" stroke="#111" stroke-width="1.1" stroke-linecap="round" fill="none"/></svg>',
     asked: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6" fill="#7b1fa2"/><text x="8" y="11.7" text-anchor="middle" font-size="10" font-weight="bold" fill="#fff" font-family="Arial,sans-serif">?</text></svg>',
     waiting: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.3" fill="none" stroke="#1e66f5" stroke-width="2.4"/></svg>',
@@ -646,6 +647,7 @@
     { id: 'maybeclosure', label: 'Maybe a closure – not sure yet' },
     { id: 'trafficlight', label: 'Missing traffic light – set automatically from the description; click to clear' },
     { id: 'schoolzone', label: 'School zone – set automatically for school zone reports; click to clear' },
+    { id: 'laneguidance', label: 'Lane guidance – set automatically from the description; click to clear' },
     { id: 'asked', label: 'I asked a question – waiting on the Wazer' },
     { id: 'waiting', label: 'Looked at it, nothing to do – set automatically after 3 s open; click to clear your other statuses' },
     { id: 'watching', label: 'Another editor is working it – I\'m watching (hides the red X)' },
@@ -788,6 +790,7 @@
       // The duplicate icon replaces the other statuses, but the school zone flag still shows beside it
       if (flags.includes('schoolzone')) out.push(clearableIcon('schoolzone', 'School zone – click to clear', 'schoolzone'));
       if (flags.includes('trafficlight')) out.push(clearableIcon('trafficlight', 'Missing traffic light – click to clear', 'trafficlight'));
+      if (flags.includes('laneguidance')) out.push(clearableIcon('laneguidance', 'Lane guidance – click to clear', 'laneguidance'));
     } else if (auto) {
       out.push(icon(auto.rule.icon, autoTitle(auto)));
     } else {
@@ -798,7 +801,7 @@
         for (const s of STATUSES) {
           if (s.id === 'priority' || s.id === 'dupe') continue;
           if (s.id === 'waiting') { if (circleOn(flags) && !popcorn && !blacklisted) out.push(icon('waiting', SEEN_TITLE)); }
-          else if ((s.id === 'schoolzone' || s.id === 'trafficlight') && flags.includes(s.id)) out.push(clearableIcon(s.id, (s.id === 'schoolzone' ? 'School zone' : 'Missing traffic light') + ' – click to clear', s.id));
+          else if ((s.id === 'schoolzone' || s.id === 'trafficlight' || s.id === 'laneguidance') && flags.includes(s.id)) out.push(clearableIcon(s.id, ({ schoolzone: 'School zone', trafficlight: 'Missing traffic light', laneguidance: 'Lane guidance' })[s.id] + ' – click to clear', s.id));
           else if (flags.includes(s.id)) out.push(icon(s.id, s.label));
           else if (s.id === 'watching' && popcorn) out.push(icon('watching', POPCORN_AUTO_TITLE));
         }
@@ -1082,8 +1085,9 @@
   // (hidden markers that travel with a report: UR-MP's blacklist, visited, read count, and "an editor filed this report")
   const EDITOR_REPORT = 'edrep';
   const TL_CHECKED = 'tlchk';  // hidden marker: the traffic light check already ran for this report
+  const LG_CHECKED = 'lgchk';  // hidden marker: the lane guidance check already ran for this report
   const SZ_CHECKED = 'szchk';  // hidden marker: the school zone check already ran for this report (so a flag you cleared stays cleared)
-  const isUrmpMarker = f => f === BL_ON || f === BL_OFF || f === READ_VIS || f === EDITOR_REPORT || f === SZ_CHECKED || f === TL_CHECKED || String(f).startsWith(READ_LV);
+  const isUrmpMarker = f => f === BL_ON || f === BL_OFF || f === READ_VIS || f === EDITOR_REPORT || f === SZ_CHECKED || f === TL_CHECKED || f === LG_CHECKED || String(f).startsWith(READ_LV);
   const lvOf = v => Math.max(0, ...(v?.flags || []).filter(f => String(f).startsWith(READ_LV)).map(f => Number(String(f).slice(READ_LV.length)) || 0));
   const visOf = v => !!v?.flags?.includes(READ_VIS);
   const markerSig = flags => (flags || []).filter(isUrmpMarker).sort().join(',');
@@ -1096,6 +1100,7 @@
     if (!out.includes(EDITOR_REPORT) && o.includes(EDITOR_REPORT)) out.push(EDITOR_REPORT);
     if (!out.includes(SZ_CHECKED) && o.includes(SZ_CHECKED)) out.push(SZ_CHECKED);
     if (!out.includes(TL_CHECKED) && o.includes(TL_CHECKED)) out.push(TL_CHECKED);
+    if (!out.includes(LG_CHECKED) && o.includes(LG_CHECKED)) out.push(LG_CHECKED);
     const lv = Math.max(lvOf({ flags: w }), lvOf({ flags: o }));
     if (lv > 0) out.push(READ_LV + lv);
     if (!out.includes(BL_ON) && !out.includes(BL_OFF)) {
@@ -1626,6 +1631,16 @@
       || /\b(?:new|missing)\s+(?:traffic\s*)?(?:light|signal)s?\b/i.test(t)
       || /\blights?\b[^.]{0,40}\b(?:aren't|isn't|not)\s+(?:on|in|shown on)\s+the\s+map/i.test(t);
   };
+  // Lane guidance: reports about which lane to be in, lane arrows, turn lanes or lane info
+  const laneGuidanceText = d => {
+    const t = String(d || '').replace(/^[A-Z_]{4,}:\s*/, '').replace(/[’‘]/g, "'");
+    return /\blane\s*(?:guidance|assist|info(?:rmation)?|arrows?|instructions?|directions?)\b/i.test(t)
+      || /\b(?:wrong|incorrect|bad|confusing|misleading|missing|no)\s+(?:turn\s+|left\s+|right\s+|exit\s+)?lanes?\b/i.test(t)
+      || /\b(?:which|what)\s+lane\b/i.test(t)
+      || /\b(?:told|tells?|telling|says?|said|directed|directs?|instructed)\b[^.]{0,40}\b(?:left|right|middle|center|centre|exit|turn|correct|wrong)\s+lane\b/i.test(t)
+      || /\b(?:turn|exit|merge)\s+lanes?\b[^.]{0,40}\b(?:wrong|incorrect|missing|not|isn't|aren't|doesn't|don't)\b/i.test(t)
+      || /\blanes?\b[^.]{0,30}\b(?:are|is|were|was)\s+(?:wrong|incorrect|off|backwards|mixed up)\b/i.test(t);
+  };
   function makeAutoFlag({ flag, marker, label, is }) {
     return {
       flag(items) {
@@ -1655,6 +1670,10 @@
       makeAutoFlag({ flag: 'trafficlight', marker: TL_CHECKED, label: 'Missing traffic light', is(description) {
         const d = String(description || '').trim();
         return /TRAFFIC_(LIGHT|SIGNAL)/.test(reportCode(d)) || trafficLightText(d);
+      } }),
+      makeAutoFlag({ flag: 'laneguidance', marker: LG_CHECKED, label: 'Lane guidance', is(description) {
+        const d = String(description || '').trim();
+        return /LANE/.test(reportCode(d)) || laneGuidanceText(d);
       } }),
     ],
     // items: [[urId, description], ...]. Saves once per flag type, however many were flagged.
