@@ -19,12 +19,12 @@ A Waze Map Editor userscript by TxAgBQ for people who work a lot of update reque
 
 1. Install UR-MP and URC-E.
 2. Install this script (see below).
-3. Open the **UR Assist** tab. To use the reply shortcuts, paste your URC-E reply sheet link and press Save. The shortcut buttons look for replies titled **General error** and **Destination issue**. If your sheet names them differently, the buttons say so in the status line.
-4. Tick the scan areas you want under Full Scan (open the UR-MP tab once so they can be listed).
+3. Open the **UR Assist** tab. To use the reply shortcuts, open **Replies**, paste your URC-E reply sheet link and press Save. The shortcut buttons look for replies titled **General error** and **Destination issue**. If your sheet names them differently, the buttons say so in the status line.
+4. Tick the scan areas you want under **Full Scan** (open the UR-MP tab once so they can be listed).
 
 ## Automatic replies are off by default
 
-Some features can put a standard reply in the comment box when you open a report (camera, train and stop sign reports, closures, duplicates), and one can post camera replies on its own. They follow one editor's local conventions and are **off** in this version. They are switches in the UR Assist tab. Even when on, the box fill-ins wait for you to press Send. The camera auto-send is a separate switch.
+Some features can put a standard reply in the comment box when you open a report (camera, train and stop sign reports, closures, duplicates), and one can post camera replies on its own. They follow one editor's local conventions and are **off** in this version. They are switches under **Replies** in the UR Assist tab. Even when on, the box fill-ins wait for you to press Send. The camera auto-send is a separate switch.
 
 ## Notes
 
@@ -39,6 +39,7 @@ Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net
 
 ## Changelog
 
+- **2026.12.05.14**: UR Assist tab reorganized: one icons and flags list with a checkbox for each automatic one, plus collapsible sections.
 - **2026.12.05.10**: each automatic icon and flag has its own on/off checkbox in the UR Assist tab.
 - **2026.12.05.09**: the camera, train and stop sign icon tooltips now match the automatic reply switch.
 - **2026.12.05.08**: click the popcorn to dismiss the automatic one for a report (click again to bring it back).

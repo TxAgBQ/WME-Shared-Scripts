@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME UR Assist
 // @namespace    https://github.com/TxAgBQ/WME-Shared-Scripts
-// @version      2026.12.05.10
+// @version      2026.12.05.14
 // @description  Status icons and sticky notes on the UR panel and in the UR-MP list, red X after 72 hours with no Wazer reply, duplicate, school zone, traffic light and lane guidance flags, reply shortcut buttons, Next-UR keys, and a Full Scan link for UR-MP.
 // @author       TxAgBQ
 // @license      MIT
@@ -133,17 +133,17 @@
   // Standard replies filled in (and camera replies sent) on their own. A shared build turns this off by default.
   const DEFAULT_AUTO_REPLIES = false;
   // Each automatic icon or flag can be switched off on its own (UR Assist tab). featOff holds the ids that are off.
-  const FEATURES = [
-    { id: 'camera', label: 'Camera reports: icon and standard reply' },
-    { id: 'train', label: 'Train on the tracks: icon and standard reply' },
-    { id: 'stopsign', label: 'Stop sign reports: icon and standard reply' },
-    { id: 'schoolzone', label: 'School zone flag' },
-    { id: 'trafficlight', label: 'Missing traffic light flag' },
-    { id: 'laneguidance', label: 'Lane guidance flag' },
-    { id: 'dupes', label: 'Duplicate detection' },
-    { id: 'popcorn', label: 'Popcorn (another editor replied or filed it)' },
-    { id: 'overdue', label: 'Red X (no Wazer reply in 72 hours)' },
-    { id: 'seen', label: 'Blue circle (looked at it)' },
+  const getFeatures = () => [   // a function: the tips use constants defined further down the file
+    { id: 'camera', icon: 'camera', label: 'Camera reports', tip: 'Camera icon, and your standard camera reply. Nothing is posted unless you turn on the reply switches under Replies.' },
+    { id: 'train', icon: 'train', label: 'Train on the tracks', tip: 'Train icon and your standard reply for a train on the tracks.' },
+    { id: 'stopsign', icon: 'stopsign', label: 'Stop sign reports', tip: 'Stop sign icon and your "Unmapped features" reply for stop sign reports.' },
+    { id: 'schoolzone', icon: 'schoolzone', label: 'School zone', tip: 'Set automatically for school zone reports. Click the flag to clear it; it does not come back.' },
+    { id: 'trafficlight', icon: 'trafficlight', label: 'Missing traffic light', tip: 'Set automatically from the report text. Click the flag to clear it; it does not come back.' },
+    { id: 'laneguidance', icon: 'laneguidance', label: 'Lane guidance', tip: 'Set automatically from the report text (wrong lane, missing turn lane, lane arrows). Click the flag to clear it.' },
+    { id: 'dupes', icon: 'dupe', label: 'Duplicates', tip: `Same reporter, and either within ${DUPE_METERS} m and ${DUPE_HOURS} h, or back-to-back reports (numbers ${SEQ_ID_GAP} or fewer apart, within ${SEQ_MINUTES} min). A faded dashed icon means a possible duplicate where one report is not loaded on the map yet.` },
+    { id: 'popcorn', icon: 'watching', label: 'Popcorn (another editor on it)', tip: 'Another editor replied or filed the report and you have not replied. Click it to dismiss it for that report.' },
+    { id: 'overdue', icon: 'xRed', label: `Red X (no reply in ${NO_REPLY_HOURS} h)`, tip: 'No Wazer reply in 72 hours (Map Team counts). Hidden by map work, popcorn and a UR-MP blacklist.' },
+    { id: 'seen', icon: 'waiting', label: 'Blue circle (looked at it)', tip: 'Set after a report has been open for 3 seconds with nothing to do.' },
   ];
   const feat = id => !(GM_getValue('featOff', {}) || {})[id];
   const setFeat = (id, on) => { const o = { ...(GM_getValue('featOff', {}) || {}) }; if (on) delete o[id]; else o[id] = true; GM_setValue('featOff', o); };
@@ -1481,7 +1481,7 @@
       if (key === this.optKey) return;
       this.optKey = key;
       if (!all.length) { this.optBox.replaceChildren(el('div', { class: 'ua-muted' }, 'UR-MP\'s scan areas are not on the page yet. Open the UR-MP tab once and they will be listed here.')); return; }
-      this.optBox.replaceChildren(...all.map(name => el('label', { class: 'ua-row' },
+      this.optBox.replaceChildren(...all.map(name => el('label', { class: 'ua-opt ua-noic' },
         el('input', { type: 'checkbox', checked: chosen.includes(name), onchange: e => {
           const now = new Set(this.chosen());
           if (e.target.checked) now.add(name); else now.delete(name);
@@ -1491,7 +1491,7 @@
           const a = this.me();
           if (a) a.title = this.tip();
         } }),
-        name)));
+        el('span', { class: 'ua-optx' }, name))));
     },
     tip() { const c = this.chosen(); return c.length ? `Scan ${c.join(', then ')}, one after the other` : 'No scan areas are ticked (UR Assist tab)'; },
     link(name) { return [...document.querySelectorAll('a')].find(a => a.textContent.trim() === name && a.offsetParent !== null) || null; },
@@ -2992,8 +2992,9 @@
     ui.readLine = el('div', { class: 'ua-muted' }, ReadSync.text());
     const urlInput = el('input', { value: settings.syncUrl, placeholder: 'https://script.google.com/macros/s/…/exec', style: 'width:100%' });
     const secretInput = el('input', { type: 'password', value: settings.syncSecret, placeholder: 'Same secret word as in the Apps Script', style: 'width:100%' });
-    return el('details', { class: 'ua-settings', open: true },
-      el('summary', {}, el('b', {}, 'Sync between laptops (Google Sheets)')),
+    return el('details', { class: 'ua-sec' },
+      el('summary', {}, 'Sync between laptops'),
+      el('div', { class: 'ua-muted' }, 'Only for using UR Assist on more than one computer. Needs your own Google Apps Script web app.'),
       el('div', { class: 'ua-muted' }, 'Web app URL'), urlInput,
       el('div', { class: 'ua-muted' }, 'Secret word'), secretInput,
       el('div', { class: 'ua-row' },
@@ -3021,8 +3022,8 @@
  
   function backupSection() {
     const box = el('textarea', { rows: 4, placeholder: 'Paste a backup here, then click Restore', style: 'width:100%;box-sizing:border-box' });
-    return el('details', { class: 'ua-settings' },
-      el('summary', {}, el('b', {}, 'Backup / restore statuses and notes')),
+    return el('details', { class: 'ua-sec' },
+      el('summary', {}, 'Backup and restore'),
       el('div', { class: 'ua-muted' }, `${Object.values(urStore).filter(hasContent).length} URs with statuses or notes saved.`),
       box,
       el('div', { class: 'ua-row' },
@@ -3043,73 +3044,79 @@
         })));
   }
  
+  // One row of the panel: [checkbox] [icon] text. Rows without a checkbox or icon keep the same columns so everything lines up.
+  function optRow({ input, ic, text, tip }) {
+    return el('label', { class: 'ua-opt' + (ic ? '' : ' ua-noic'), title: tip || '' },
+      input || el('span', { class: 'ua-spacer' }),
+      ic || null,
+      el('span', { class: 'ua-optx' }, text));
+  }
+  const checkbox = (checked, onchange) => el('input', { type: 'checkbox', checked, onchange: e => onchange(e.target.checked) });
+
   function buildUi(pane) {
     pane.classList.add('urassist');
     ui.statusLine = el('div', { class: 'ua-status' });
-    ui.autoLine = el('div', { class: 'ua-muted' }, 'Auto-send camera reports: starting…');
+    ui.autoLine = el('div', { class: 'ua-muted' });
     ui.sheetLine = el('div', { class: 'ua-muted' }, 'Loading replies…');
-    const sheetInput = el('input', { value: settings.sheetId, style: 'width:100%' });
- 
-    const legend = el('div', { class: 'ua-legend' },
-      ...STATUSES.map(s => el('div', {}, icon(s.id, s.label), ` ${s.label}`)),
-      el('div', {}, icon('watching', POPCORN_AUTO_TITLE), ' Popcorn also turns on by itself when another editor replied and you never have'),
-      el('div', {}, icon('blacklist', BL_TITLE), ' Blacklisted in UR-MP – shown automatically, hides the red X. Blacklisting in UR-MP also syncs to your other laptop.'),
-      el('div', {}, icon('xRed', X_TITLE), ` Automatic: no Wazer reply in ${NO_REPLY_HOURS} h (Map Team counts). Hidden by map work, popcorn and UR-MP blacklist.`),
-      el('div', {}, icon('camera', ''), ' ', icon('train', ''), ' ', icon('stopsign', ''), ' Camera report: open it and it is answered, closed as Not identified, and the next row opens (setting below). Train / stop sign report: standard reply goes in with Not identified (you review and Send)'),
-      el('div', {}, icon('dupe', ''), ` Duplicates are also found automatically: same reporter, and within ${DUPE_METERS} m / ${DUPE_HOURS} h, or back-to-back reports (numbers ${SEQ_ID_GAP} or fewer apart, within ${SEQ_MINUTES} min and ${SEQ_MIN_METERS} m or more, growing with the time between them)`),
-      el('div', {}, icon('dupeMaybe', ''), ` Faded dashed copy: possible duplicate – back-to-back reports (same numbers/time/distance rule) from UR-MP's list where one isn't loaded on the map, so the reporter couldn't be checked. Only a heads-up; bring both into view and the real check decides.`),
-      el('div', {}, icon('closure', ''), ' + ', icon('xRed', ''), ' Red closure sign, the report says it was a closure, only Map Team has commented, and the red X is showing: your Event closure reply goes in with Not identified when you open it (never for the amber sign)'),
-      el('div', {}, icon('noteOn', 'Note'), ' Has a note'));
- 
+    const sheetInput = el('input', { value: settings.sheetId, style: 'width:100%;box-sizing:border-box', placeholder: 'Paste your URC-E reply sheet link' });
+
+    // Icons and flags: the ones you set by hand, then the automatic ones with their on/off boxes
+    const byHand = STATUSES.filter(s => ['priority', 'mapwork', 'closure', 'maybeclosure', 'asked', 'watching'].includes(s.id));
+    const icons = el('details', { class: 'ua-sec', open: true },
+      el('summary', {}, 'Icons and flags'),
+      el('div', { class: 'ua-sub' }, 'You set these from the icons in the UR panel header'),
+      ...byHand.map(s => optRow({ ic: icon(s.id, s.label), text: s.label.split(/ [–(]/)[0], tip: s.label })),
+      optRow({ ic: icon('noteOn', 'Note'), text: 'Has a note' }),
+      optRow({ ic: icon('blacklist', BL_TITLE), text: 'Blacklisted in UR-MP (shows by itself)', tip: BL_TITLE + '. Blacklisting in UR-MP also syncs to your other computer.' }),
+      el('div', { class: 'ua-sub' }, 'Automatic. Uncheck one to stop it (icons already set stay until you clear them)'),
+      ...getFeatures().map(f => optRow({
+        input: checkbox(feat(f.id), on => { setFeat(f.id, on); Strip.update(); if (on) { try { AutoFlags.scan(); Dupes.scan(); } catch (err) { /* not ready yet */ } } }),
+        ic: icon(f.icon, f.tip), text: f.label, tip: f.tip })));
+
+    const replies_ = el('details', { class: 'ua-sec' },
+      el('summary', {}, 'Replies'),
+      el('div', { class: 'ua-muted' }, 'URC-E reply sheet (your reply list)'),
+      sheetInput,
+      el('div', { class: 'ua-row' }, el('button', {
+        textContent: 'Save and reload replies',
+        onclick: async () => { settings.sheetId = extractSheetId(sheetInput.value); sheetInput.value = settings.sheetId; await reloadReplies(true); },
+      })),
+      ui.sheetLine,
+      optRow({ input: checkbox(settings.autoFillReplies, on => { settings.autoFillReplies = on; Strip.update(); }),
+        text: 'Put the standard reply in the comment box when I open a report',
+        tip: 'Camera, train and stop sign reports, closures and duplicates. Off: the reply goes in only when you click the icon. You still press Send.' }),
+      optRow({ input: checkbox(settings.autoSendCameras, on => { settings.autoSendCameras = on; AutoSend.status(''); Strip.update(); if (on) AutoSend.refresh(); }),
+        text: 'Send camera replies automatically',
+        tip: `When you open a camera report, post your sheet's camera reply, mark it Not identified and open the next row (${AUTO_SEND_MIN_AGE_MIN}+ minutes old, only when nobody but Map Team has commented).` }),
+      ui.autoLine);
+
+    const other = el('details', { class: 'ua-sec' },
+      el('summary', {}, 'Keys and display'),
+      optRow({ input: checkbox(settings.bracketNext, on => { settings.bracketNext = on; }),
+        text: 'Use ] and [ for next and previous row in UR-MP',
+        tip: 'Works after you click in UR-MP. After you click in the Issue Tracker, WME\'s own ] and [ are used.' }),
+      optRow({ input: checkbox(settings.ageHours, on => { settings.ageHours = on; Strip.update(); }),
+        text: `Show hours instead of days in UR-MP's age column`, tip: `Up to ${AGE_HOURS_UP_TO} hours` }));
+
     pane.append(
       el('div', {}, el('b', {}, SCRIPT_NAME), ' ', el('span', { class: 'ua-muted' }, `v${VERSION}`)),
-      el('div', { class: 'ua-muted' }, 'Set statuses and notes from the icons in the UR panel header. They show in a column at the right of the UR-MP list.'),
-      legend,
       ui.statusLine,
-      ui.autoLine,
-      syncSection(),
-      backupSection(),
+      icons,
+      replies_,
       fullScanSection(),
-      el('div', { class: 'ua-settings' },
-        el('b', {}, 'Settings'),
-        el('label', { class: 'ua-row' },
-          el('input', { type: 'checkbox', checked: settings.bracketNext, onchange: e => { settings.bracketNext = e.target.checked; } }),
-          'Use ] for the next row and [ for the previous row in UR-MP (after you click in UR-MP). After you click in the Issue Tracker, WME’s own ] and [ are used.'),
-        el('label', { class: 'ua-row' },
-          el('input', { type: 'checkbox', checked: settings.autoFillReplies, onchange: e => { settings.autoFillReplies = e.target.checked; Strip.update(); } }),
-          'Put your standard reply in the comment box by itself when you open a report that has one (camera, train and stop sign reports, closures, duplicates). Off: only when you click the icon. You still press Send.'),
-        el('label', { class: 'ua-row' },
-          el('input', { type: 'checkbox', checked: settings.autoSendCameras, onchange: e => { settings.autoSendCameras = e.target.checked; AutoSend.status(''); Strip.update(); if (e.target.checked) AutoSend.refresh(); } }),
-          `Answer camera reports automatically: when you open one, post your sheet's camera reply, mark it Not identified and open the next row (${AUTO_SEND_MIN_AGE_MIN}+ minutes old, only when nobody but Map Team has commented). Uncheck to stop.`),
-        el('div', { class: 'ua-muted', style: 'margin-top:6px' }, 'Automatic icons and flags. Uncheck one to stop it. Icons already set stay until you clear them.'),
-        ...FEATURES.map(f => el('label', { class: 'ua-row' },
-          el('input', { type: 'checkbox', checked: feat(f.id), onchange: e => { setFeat(f.id, e.target.checked); Strip.update(); if (e.target.checked) { try { AutoFlags.scan(); Dupes.scan(); } catch (err) { /* not ready yet */ } } } }),
-          f.label)),
-        el('label', { class: 'ua-row' },
-          el('input', { type: 'checkbox', checked: settings.ageHours, onchange: e => { settings.ageHours = e.target.checked; Strip.update(); } }),
-          `Show hours (up to ${AGE_HOURS_UP_TO} h) instead of days in UR-MP's age column`),
-        el('div', { class: 'ua-muted' }, 'URC-E sheet ID or link (your reply list)'),
-        sheetInput,
-        el('div', { class: 'ua-row' },
-          el('button', {
-            textContent: 'Save & reload replies',
-            onclick: async () => {
-              settings.sheetId = extractSheetId(sheetInput.value);
-              sheetInput.value = settings.sheetId;
-              await reloadReplies(true);
-            },
-          })),
-        ui.sheetLine));
+      other,
+      syncSection(),
+      backupSection());
   }
- 
+
   function fullScanSection() {
     const box = el('div', {});
     FullScan.optBox = box;
     FullScan.optKey = '';
     FullScan.renderOptions();
-    return el('div', { class: 'ua-settings' },
-      el('b', {}, 'Full Scan'),
-      el('div', { class: 'ua-muted' }, 'The "Full Scan" link in UR-MP\'s SCAN row runs the areas ticked here, one after the other:'),
+    return el('details', { class: 'ua-sec' },
+      el('summary', {}, 'Full Scan'),
+      el('div', { class: 'ua-muted' }, 'The Full Scan link in UR-MP\'s SCAN row runs the areas ticked here, one after the other.'),
       box);
   }
 
@@ -3183,8 +3190,15 @@
       border: 1px solid #c8b400; border-radius: 4px; box-shadow: 0 3px 10px rgba(0,0,0,.3); }
     .ua-notepad { width: 100%; box-sizing: border-box; border: none; outline: none; resize: vertical;
       background: transparent; color: #202124; font: 13px/1.35 sans-serif; }
-    .urassist .ua-legend > div { margin: 3px 0; }
-    .urassist .ua-legend .ua-ic { width: 14px; height: 14px; }
+    .urassist .ua-sec { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(128,128,128,.35); }
+    .urassist .ua-sec > summary { cursor: pointer; font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+    .urassist .ua-sub { color: #888; font-size: 11px; margin: 8px 0 2px; }
+    .urassist .ua-opt { display: grid; grid-template-columns: 16px 16px 1fr; column-gap: 7px; align-items: center; margin: 3px 0; font-size: 12px; font-weight: 400; line-height: 1.3; cursor: default; }
+    .urassist .ua-opt input[type=checkbox] { margin: 0; width: 14px; height: 14px; justify-self: center; }
+    .urassist .ua-opt .ua-ic { width: 16px; height: 16px; margin: 0; }
+    .urassist .ua-opt .ua-optx { font-weight: 400; }
+    .urassist .ua-opt.ua-noic .ua-optx { grid-column: 2 / 4; }
+    .urassist .ua-muted:empty { display: none; }
   `);
  
   // ===== AUTO-SEND CAMERA REPORTS (SDK) =====
@@ -3243,7 +3257,7 @@
     status(msg) {
       this.lastText = msg;
       const state = !this.enabled() ? 'off' : !myName ? 'waiting for your user name' : !replies.list.length ? 'waiting for your URC-E sheet replies' : 'on';
-      if (ui.autoLine) ui.autoLine.textContent = `Auto-send camera reports: ${state}${this.count ? ` · ${this.count} sent this session` : ''}${this.enabled() ? ` · ${this.summary()}` : ''}${msg ? ` · ${msg}` : ''}`;
+      if (ui.autoLine) ui.autoLine.textContent = !this.enabled() && !msg ? '' : `Auto-send camera reports: ${state}${this.count ? ` · ${this.count} sent this session` : ''}${this.enabled() ? ` · ${this.summary()}` : ''}${msg ? ` · ${msg}` : ''}`;
     },
     save() {
       const cutoff = Date.now() - 60 * 864e5;
