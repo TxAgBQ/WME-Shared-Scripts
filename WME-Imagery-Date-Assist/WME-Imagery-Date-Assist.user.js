@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Imagery Date Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.06.11
+// @version      2026.12.06.12
 // @description  Unified recency-and-quality-first overhead imagery timeline for WME using strictly legal sources (WME Google Satellite, WME PNEO, public-domain USGS/USDA NAIP, and open Copernicus Sentinel-2) on a movable bar or thin footer strip. Display only.
 // @author       TxAgBQ
 // @license      MIT
@@ -31,7 +31,7 @@
 
     const SCRIPT_ID = 'wme-imagery-date-assist';
     const SCRIPT_NAME = 'WME Imagery Date Assist';
-    const SCRIPT_VERSION = '2026.12.06.11';
+    const SCRIPT_VERSION = '2026.12.06.12';
     const LAYER_CHECKBOX_NAME = 'Imagery Date Assist';
 
     const USGS_OL_UNIQUE_NAME = '__wme_imagery_date_assist_usgs';
@@ -216,6 +216,12 @@
             value: 'sentinel-s2',
             shortLabel: 'Copernicus S2',
             title: 'Shows the latest cloud-free EU Copernicus Sentinel-2 pass (100% open legal license, flown every 3-5 days at 10m resolution) to spot brand-new highway corridors or construction grading.'
+        },
+        {
+            value: 'map-overlays',
+            shortLabel: 'Map Overlays',
+            title: 'Hands display to the Map Overlays browser extension when already installed in your browser.',
+            requiresExtension: true
         },
         {
             value: 'off',
@@ -1162,28 +1168,67 @@
     function scanExternalTileLayers() {
         if (!state.passiveExternalLayers) return [];
         const olMap = getOLMap();
-        if (!olMap || !Array.isArray(olMap.layers)) return [];
         const out = [];
-        for (const l of olMap.layers) {
-            if (!isExternalUserscriptRasterLayer(l)) continue;
-            const rawName = String(l.name || l.uniqueName || 'External Layer').trim();
-            const cleanLabel = rawName.replace(/^WME\s+/i, '').trim() || rawName;
-            const key = String(l.uniqueName || l.name || l.id);
-            out.push({
-                key,
-                layer: l,
-                rawName,
-                label: cleanLabel,
-                shortTag: deriveShortTag(rawName, 'EXT'),
-                dateIso: extractDateIsoFromExternalLayer(l),
-                visible: Boolean(l.getVisibility())
-            });
+        const seenLabelsLower = new Set();
+
+        if (olMap && Array.isArray(olMap.layers)) {
+            for (const l of olMap.layers) {
+                if (!isExternalUserscriptRasterLayer(l)) continue;
+                const rawName = String(l.name || l.uniqueName || 'External Layer').trim();
+                const cleanLabel = rawName.replace(/^WME\s+/i, '').trim() || rawName;
+                const key = String(l.uniqueName || l.name || l.id);
+                seenLabelsLower.add(rawName.toLowerCase());
+                seenLabelsLower.add(cleanLabel.toLowerCase());
+                out.push({
+                    key,
+                    layer: l,
+                    rawName,
+                    label: cleanLabel,
+                    shortTag: deriveShortTag(rawName, 'EXT'),
+                    dateIso: extractDateIsoFromExternalLayer(l),
+                    visible: Boolean(l.getVisibility())
+                });
+            }
         }
+
+        // Also detect external basemap scripts that register a Layer Switcher checkbox before creating their OL layer
+        try {
+            const regNamesLower = new Set([LAYER_CHECKBOX_NAME.toLowerCase(), 'satellite imagery', 'additional imagery']);
+            for (const info of registeredProviders.values()) {
+                if (info && info.name) regNamesLower.add(String(info.name).toLowerCase());
+            }
+            const containers = document.querySelectorAll('.layer-selector-container');
+            for (const c of containers) {
+                const rawTxt = String(c.textContent || '').trim();
+                if (!rawTxt || !/\b(basemap|aerial|ortho|imagery)\b/i.test(rawTxt)) continue;
+                const cleanLbl = rawTxt.replace(/^WME\s+/i, '').trim() || rawTxt;
+                if (regNamesLower.has(rawTxt.toLowerCase()) || regNamesLower.has(cleanLbl.toLowerCase())) continue;
+                if (seenLabelsLower.has(rawTxt.toLowerCase()) || seenLabelsLower.has(cleanLbl.toLowerCase())) continue;
+                const chk = c.querySelector('wz-checkbox, input[type="checkbox"]');
+                if (!chk) continue;
+                seenLabelsLower.add(rawTxt.toLowerCase());
+                out.push({
+                    key: `chk:${cleanLbl.toLowerCase()}`,
+                    layer: null,
+                    checkboxEl: chk,
+                    rawName: rawTxt,
+                    label: cleanLbl,
+                    shortTag: deriveShortTag(rawTxt, 'EXT'),
+                    dateIso: null,
+                    visible: Boolean(chk.checked)
+                });
+            }
+        } catch (_) {}
+
         return out;
     }
 
     function clickMatchingExternalCheckboxIfNeeded(ext, wantChecked) {
         try {
+            if (ext.checkboxEl && Boolean(ext.checkboxEl.checked) !== Boolean(wantChecked)) {
+                ext.checkboxEl.click();
+                return true;
+            }
             const containers = document.querySelectorAll('.layer-selector-container');
             for (const c of containers) {
                 const txt = String(c.textContent || '').trim();
@@ -1205,19 +1250,28 @@
         suppressExternalSync = true;
         try {
             for (const ext of list) {
-                const wantVis = Boolean(targetKeyOrNull && ext.key === targetKeyOrNull);
-                if (wantVis) {
-                    const rawUrl = Array.isArray(ext.layer.url) ? String(ext.layer.url[0] || '') : String(ext.layer.url || '');
-                    if (!/^https?:\/\//i.test(rawUrl)) {
-                        clickMatchingExternalCheckboxIfNeeded(ext, true);
+                const wantVis = Boolean(targetKeyOrNull && (ext.key === targetKeyOrNull || ext.label.toLowerCase() === String(targetKeyOrNull).replace(/^chk:/, '')));
+                if (ext.layer) {
+                    if (wantVis) {
+                        const rawUrl = Array.isArray(ext.layer.url) ? String(ext.layer.url[0] || '') : String(ext.layer.url || '');
+                        if (!/^https?:\/\//i.test(rawUrl)) {
+                            clickMatchingExternalCheckboxIfNeeded(ext, true);
+                        }
+                        positionBelowRoads(getOLMap(), ext.layer);
+                        if (typeof ext.layer.setOpacity === 'function') ext.layer.setOpacity(state.opacity);
+                        if (!ext.layer.getVisibility()) ext.layer.setVisibility(true);
+                    } else if (ext.layer.getVisibility()) {
+                        ext.layer.setVisibility(false);
                     }
-                    positionBelowRoads(getOLMap(), ext.layer);
-                    if (typeof ext.layer.setOpacity === 'function') ext.layer.setOpacity(state.opacity);
-                    if (!ext.layer.getVisibility()) ext.layer.setVisibility(true);
-                } else if (ext.layer.getVisibility()) {
-                    ext.layer.setVisibility(false);
+                    lastExternalVisByKey.set(ext.key, Boolean(ext.layer.getVisibility()));
+                } else {
+                    if (wantVis && !ext.visible) {
+                        clickMatchingExternalCheckboxIfNeeded(ext, true);
+                    } else if (!wantVis && ext.visible) {
+                        clickMatchingExternalCheckboxIfNeeded(ext, false);
+                    }
+                    lastExternalVisByKey.set(ext.key, wantVis);
                 }
-                lastExternalVisByKey.set(ext.key, Boolean(ext.layer.getVisibility()));
             }
         } finally {
             suppressExternalSync = false;
@@ -1339,6 +1393,7 @@
     }
 
     function applyActiveImagerySelection() {
+        state.mapOverlaysDetected = Boolean(state.passiveExternalLayers && (findMapOverlaysLayer() || document.getElementById('waze-map-overlay')));
         const effMode = getEffectiveMode();
 
         // 'off' turns off THIS script's updated overlays and leaves default Waze satellite imagery ON
@@ -1421,6 +1476,18 @@
             setWmeAdditionalImageryVisible(false);
             setWmeSatelliteBaseVisible(true);
             setExternalLayersActiveKey(chosenExt.key);
+            renderAllUi();
+            return;
+        }
+
+        if (effMode === 'map-overlays') {
+            setUsgsLayerCapture(null);
+            setSentinel2LayerCapture(null);
+            setCustomTileLayerActive(false);
+            setExternalLayersActiveKey(null);
+            emitBus('wme-ida:select-capture', { providerId: null });
+            setWmeAdditionalImageryVisible(false);
+            setMapOverlaysExtensionVisible(true);
             renderAllUi();
             return;
         }
@@ -2901,6 +2968,7 @@
         if (modeVal === 'pneo') return 'PNEO';
         if (modeVal === 'sentinel-s2') return 'S2';
         if (modeVal === 'custom-url') return getCustomTileBadgeTag();
+        if (modeVal === 'map-overlays') return 'OVLY';
         if (modeVal === 'external-layer') {
             const exts = scanExternalTileLayers();
             const ex = exts.find((x) => x.key === state.activeExternalKey) || exts[0];
