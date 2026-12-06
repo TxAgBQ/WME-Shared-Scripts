@@ -16,6 +16,7 @@ Userscripts for the Waze Map Editor (WME) by TxAgBQ. They are meant for both pro
 | [WME Google Places Assist](WME-Google-Places-Assist/) | Plots Google Maps pins, driving navigation points, parking points, entrances, and closest-road snap lines in WME, with free LiveMap search, persistent pin sets, and a guided Google Maps feedback helper. Display only. |
 | [WME Google Places List Assist](WME-Google-Places-List-Assist/) | Compact Google Places panel list: search, filter chips (All, Unlinked, Linked, My Pending), sort by distance, name or category, hover to locate, and click to open. Never edits or saves. |
 | [WME UR Assist](WME-UR-Assist/) | Status icons, notes, flags (school zone, traffic light, duplicate) and reply shortcut buttons on the UR panel and the UR-MP list, plus a Full Scan link with your choice of areas. Needs UR-MP; replies need URC-E. Automatic replies are off by default. |
+| [WME Imagery Date Assist](WME-Imagery-Date-Assist/) | Unified recency-and-quality-first overhead imagery timeline for WME. Merges dated captures (Esri + Wayback, Bing Aerial, WME Google Satellite, and companion 7cm aerial layers) onto a movable bar or thin footer strip. Display only. |
 
 This repository holds released versions only. Scripts are tested before they are copied here.
 
