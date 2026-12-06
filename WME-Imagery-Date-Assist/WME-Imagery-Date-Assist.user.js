@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WME Imagery Date Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.06.07
-// @description  Unified recency-and-quality-first overhead imagery timeline for WME. Merges dated captures (Esri + Wayback, Bing Aerial, WME Google Satellite, and companion 7cm aerial layers) onto a movable bar or thin footer strip. Display only: WME map data is never edited.
+// @version      2026.12.06.08
+// @description  Unified recency-and-quality-first overhead imagery timeline for WME. Merges dated captures (Esri + Wayback, public-domain USGS/USDA NAIP, WME Google Satellite, and optional layers) onto a movable bar or thin footer strip. Display only: WME map data is never edited.
 // @author       TxAgBQ
 // @license      MIT
 // @homepageURL  https://greasyfork.org/en/scripts/609422-wme-imagery-date-assist
@@ -25,6 +25,7 @@
 // @connect      wayback.maptiles.arcgis.com
 // @connect      tiles.virtualearth.net
 // @connect      khmdb.google.com
+// @connect      planetarycomputer.microsoft.com
 // @run-at       document-end
 // @updateURL    https://update.greasyfork.org/scripts/609422/WME%20Imagery%20Date%20Assist.meta.js
 // @downloadURL  https://update.greasyfork.org/scripts/609422/WME%20Imagery%20Date%20Assist.user.js
@@ -35,11 +36,12 @@
 
     const SCRIPT_ID = 'wme-imagery-date-assist';
     const SCRIPT_NAME = 'WME Imagery Date Assist';
-    const SCRIPT_VERSION = '2026.12.06.07';
+    const SCRIPT_VERSION = '2026.12.06.08';
     const LAYER_CHECKBOX_NAME = 'Imagery Date Assist';
 
     const ESRI_OL_UNIQUE_NAME = '__wme_imagery_date_assist_esri';
     const BING_OL_UNIQUE_NAME = '__wme_imagery_date_assist_bing';
+    const USGS_OL_UNIQUE_NAME = '__wme_imagery_date_assist_usgs';
 
     const SETTINGS_KEY = 'wme_imagery_date_assist_settings_v2';
     const LEGACY_SETTINGS_KEY = 'wme_imagery_date_assist_settings_v1';
@@ -51,6 +53,9 @@
     const WAYBACK_CONFIG_URL = 'https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json';
     const WAYBACK_TILE_PREFIX = 'https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile';
     const BING_TILE_GEN = '14539';
+    const PC_STAC_SEARCH_URL = 'https://planetarycomputer.microsoft.com/api/stac/v1/search';
+    const PC_MOSAIC_REGISTER_URL = 'https://planetarycomputer.microsoft.com/api/data/v1/mosaic/register';
+    const PC_DATA_PREFIX = 'https://planetarycomputer.microsoft.com/api/data/v1';
 
     const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const pageObj = (o) => (typeof cloneInto === 'function' ? cloneInto(o, pageWin) : o);
@@ -58,6 +63,7 @@
     let sdk = null;
     let esriOlLayer = null;
     let bingOlLayer = null;
+    let usgsOlLayer = null;
     let moveDebounceTimer = null;
     let suppressCheckboxEvent = false;
     let activeRequestId = 0;
@@ -68,6 +74,8 @@
     const esriWaybackCache = new Map();
     const bingCaptureCache = new Map();
     const googleCaptureCache = new Map();
+    const usgsNaipCache = new Map();
+    const usgsMosaicPromiseByYear = new Map();
     const providerCapturesByGrid = new Map(); // gridKey -> Map(providerId -> Capture[])
     const registeredProviders = new Map();    // providerId -> metadata
 
@@ -100,7 +108,8 @@
         collapseUnderSatellite: false,
         collapseWmeAdditionalImagery: true,
         includeWaybackHistory: true,
-        includeBingAerial: true
+        includeUsgsNaip: true,
+        includeBingAerial: false
     };
 
     function loadSettings() {
@@ -129,7 +138,8 @@
                 collapseUnderSatellite: Boolean(p.collapseUnderSatellite),
                 collapseWmeAdditionalImagery: p.collapseWmeAdditionalImagery !== undefined ? Boolean(p.collapseWmeAdditionalImagery) : true,
                 includeWaybackHistory: p.includeWaybackHistory !== undefined ? Boolean(p.includeWaybackHistory) : true,
-                includeBingAerial: p.includeBingAerial !== undefined ? Boolean(p.includeBingAerial) : true
+                includeUsgsNaip: p.includeUsgsNaip !== undefined ? Boolean(p.includeUsgsNaip) : true,
+                includeBingAerial: p.includeBingAerial !== undefined ? Boolean(p.includeBingAerial) : false
             };
         } catch (_) {
             return { ...defaultSettings };
@@ -168,6 +178,7 @@
                 collapseUnderSatellite: state.collapseUnderSatellite,
                 collapseWmeAdditionalImagery: state.collapseWmeAdditionalImagery,
                 includeWaybackHistory: state.includeWaybackHistory,
+                includeUsgsNaip: state.includeUsgsNaip,
                 includeBingAerial: state.includeBingAerial
             }));
         } catch (_) {}
@@ -291,6 +302,34 @@
                 url,
                 timeout: timeoutMs,
                 headers: { Accept: 'application/json' },
+                onload: (resp) => {
+                    if (resp.status >= 200 && resp.status < 300) {
+                        try {
+                            resolve(JSON.parse(resp.responseText));
+                        } catch (_) {
+                            reject(new Error(`Invalid JSON (${resp.status})`));
+                        }
+                    } else {
+                        reject(new Error(`HTTP ${resp.status}`));
+                    }
+                },
+                onerror: () => reject(new Error('Network error')),
+                ontimeout: () => reject(new Error('Timeout'))
+            });
+        });
+    }
+
+    function gmPostJson(url, bodyObj, timeoutMs = 10000) {
+        return new Promise((resolve, reject) => {
+            GM_xmlhttpRequest({
+                method: 'POST',
+                url,
+                data: JSON.stringify(bodyObj),
+                timeout: timeoutMs,
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json'
+                },
                 onload: (resp) => {
                     if (resp.status >= 200 && resp.status < 300) {
                         try {
@@ -870,6 +909,81 @@
         return list;
     }
 
+    async function fetchUsgsNaipCaptures(lon, lat) {
+        if (!state.includeUsgsNaip) return [];
+        const gridKey = `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`;
+        if (usgsNaipCache.has(gridKey)) return usgsNaipCache.get(gridKey);
+
+        let list = [];
+        try {
+            const res = await gmPostJson(PC_STAC_SEARCH_URL, {
+                collections: ['naip'],
+                intersects: { type: 'Point', coordinates: [Number(lon.toFixed(5)), Number(lat.toFixed(5))] },
+                limit: 6,
+                sortby: [{ field: 'properties.datetime', direction: 'desc' }]
+            }, 9000);
+            const feats = Array.isArray(res && res.features) ? res.features : [];
+            const byDate = new Map();
+            feats.forEach((f, idx) => {
+                const props = (f && f.properties) || {};
+                const dt = typeof props.datetime === 'string' ? props.datetime.slice(0, 10) : '';
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || byDate.has(dt)) return;
+                const rawYear = props['naip:year'] !== undefined ? props['naip:year'] : dt.slice(0, 4);
+                const yearStr = String(rawYear);
+                const resM = Number(props.gsd) || 0.60;
+                byDate.set(dt, {
+                    id: `usgs-naip:${yearStr}:${dt}`,
+                    providerId: 'usgs-naip',
+                    sourceTag: 'USGS',
+                    naipYear: yearStr,
+                    naipRawYear: rawYear,
+                    naipItemId: f.id,
+                    dateIso: dt,
+                    timestampMs: isoToUtcMs(dt),
+                    resolutionM: resM,
+                    sourceLabel: `USGS/USDA NAIP \u00B7 ${Math.round(resM * 100)}cm Public Domain (${yearStr})`,
+                    isLatestForProvider: idx === 0
+                });
+            });
+            list = Array.from(byDate.values()).sort((a, b) => a.timestampMs - b.timestampMs);
+        } catch (_) {
+            return [];
+        }
+
+        if (usgsNaipCache.size > 80) usgsNaipCache.delete(usgsNaipCache.keys().next().value);
+        usgsNaipCache.set(gridKey, list);
+        return list;
+    }
+
+    function getUsgsMosaicTileTemplate(capture) {
+        const yearKey = String(capture.naipYear || capture.dateIso.slice(0, 4));
+        if (usgsMosaicPromiseByYear.has(yearKey)) return usgsMosaicPromiseByYear.get(yearKey);
+
+        const p = (async () => {
+            try {
+                const yrNum = Number(yearKey);
+                const reg = await gmPostJson(PC_MOSAIC_REGISTER_URL, {
+                    collections: ['naip'],
+                    'filter-lang': 'cql2-json',
+                    filter: {
+                        op: 'in',
+                        args: [{ property: 'naip:year' }, Number.isFinite(yrNum) ? [yearKey, yrNum] : [yearKey]]
+                    }
+                }, 9000);
+                if (reg && reg.searchid) {
+                    return `${PC_DATA_PREFIX}/mosaic/${reg.searchid}/tiles/WebMercatorQuad/\${z}/\${x}/\${y}?assets=image&asset_bidx=image%7C1,2,3&format=jpeg`;
+                }
+            } catch (_) {}
+            if (capture.naipItemId) {
+                return `${PC_DATA_PREFIX}/item/tiles/WebMercatorQuad/\${z}/\${x}/\${y}@1x?collection=naip&item=${encodeURIComponent(capture.naipItemId)}&assets=image&asset_bidx=image%7C1,2,3&format=jpeg`;
+            }
+            return null;
+        })();
+
+        usgsMosaicPromiseByYear.set(yearKey, p);
+        return p;
+    }
+
     // =========================================================================
     // OpenLayers Tile Layers (Esri + Bing Overzoom) & Conflict Resolution
     // =========================================================================
@@ -1009,6 +1123,61 @@
         layer.setVisibility(true);
     }
 
+    function ensureUsgsLayer() {
+        const olMap = getOLMap();
+        const OL = pageWin.OpenLayers;
+        if (!olMap || !OL || !OL.Layer || !OL.Layer.XYZ) return null;
+
+        if (!usgsOlLayer) {
+            const existing = (olMap.layers || []).find((l) => l.uniqueName === USGS_OL_UNIQUE_NAME);
+            if (existing) {
+                usgsOlLayer = existing;
+            } else {
+                const fullRes = Array.isArray(olMap.resolutions) ? olMap.resolutions : undefined;
+                const serverRes = fullRes && fullRes.length > 20 ? fullRes.slice(0, 20) : undefined;
+                const opts = {
+                    uniqueName: USGS_OL_UNIQUE_NAME,
+                    isBaseLayer: false,
+                    visibility: false,
+                    opacity: state.opacity,
+                    projection: 'EPSG:900913',
+                    transitionEffect: 'resize',
+                    tileWidth: 256,
+                    tileHeight: 256,
+                    zoomOffset: 0
+                };
+                if (fullRes) opts.resolutions = fullRes;
+                if (serverRes) opts.serverResolutions = serverRes;
+
+                usgsOlLayer = new OL.Layer.XYZ('USGS/USDA NAIP (Date Assist)', [''], pageObj(opts));
+                olMap.addLayer(usgsOlLayer);
+            }
+        }
+        positionBelowRoads(olMap, usgsOlLayer);
+        return usgsOlLayer;
+    }
+
+    let activeUsgsReqToken = 0;
+    function setUsgsLayerCapture(captureOrNull) {
+        const token = ++activeUsgsReqToken;
+        const layer = ensureUsgsLayer();
+        if (!layer) return;
+        if (!captureOrNull) {
+            layer.setVisibility(false);
+            return;
+        }
+        getUsgsMosaicTileTemplate(captureOrNull).then((tpl) => {
+            if (token !== activeUsgsReqToken || !tpl) return;
+            const curUrl = Array.isArray(layer.url) ? layer.url[0] : layer.url;
+            const changed = curUrl !== tpl;
+            layer.url = [tpl];
+            layer.setOpacity(state.opacity);
+            positionBelowRoads(getOLMap(), layer);
+            layer.setVisibility(true);
+            if (changed && typeof layer.redraw === 'function') layer.redraw(true);
+        });
+    }
+
     function findMapOverlaysLayer() {
         const olMap = getOLMap();
         if (!olMap || !Array.isArray(olMap.layers)) return null;
@@ -1094,6 +1263,7 @@
         if (effMode === 'off') {
             setEsriLayerCapture(null);
             setBingLayerActive(false);
+            setUsgsLayerCapture(null);
             emitBus('wme-ida:select-capture', { providerId: null });
             setMapOverlaysExtensionVisible(false);
             setWmeAdditionalImageryVisible(false);
@@ -1105,6 +1275,7 @@
         if (effMode === 'pneo') {
             setEsriLayerCapture(null);
             setBingLayerActive(false);
+            setUsgsLayerCapture(null);
             emitBus('wme-ida:select-capture', { providerId: null });
             setMapOverlaysExtensionVisible(false);
             setWmeSatelliteBaseVisible(true);
@@ -1116,6 +1287,7 @@
         if (effMode === 'map-overlays') {
             setEsriLayerCapture(null);
             setBingLayerActive(false);
+            setUsgsLayerCapture(null);
             emitBus('wme-ida:select-capture', { providerId: null });
             setWmeAdditionalImageryVisible(false);
             setMapOverlaysExtensionVisible(true);
@@ -1135,18 +1307,27 @@
         if (!cap || cap.providerId === 'wme-google-default') {
             setEsriLayerCapture(null);
             setBingLayerActive(false);
+            setUsgsLayerCapture(null);
             emitBus('wme-ida:select-capture', { providerId: null });
         } else if (cap.providerId === 'esri-builtin') {
             setBingLayerActive(false);
+            setUsgsLayerCapture(null);
             emitBus('wme-ida:select-capture', { providerId: null });
             setEsriLayerCapture(cap);
         } else if (cap.providerId === 'bing-builtin') {
             setEsriLayerCapture(null);
+            setUsgsLayerCapture(null);
             emitBus('wme-ida:select-capture', { providerId: null });
             setBingLayerActive(true);
+        } else if (cap.providerId === 'usgs-naip') {
+            setEsriLayerCapture(null);
+            setBingLayerActive(false);
+            emitBus('wme-ida:select-capture', { providerId: null });
+            setUsgsLayerCapture(cap);
         } else {
             setEsriLayerCapture(null);
             setBingLayerActive(false);
+            setUsgsLayerCapture(null);
             emitBus('wme-ida:select-capture', {
                 providerId: cap.providerId,
                 captureId: cap.id,
@@ -1202,7 +1383,7 @@
         return timeline.length - 1;
     }
 
-    function rebuildMergedTimeline(gridKey, esriCurrent, bingCur, googleCur, esriWaybackList) {
+    function rebuildMergedTimeline(gridKey, esriCurrent, bingCur, googleCur, esriWaybackList, usgsNaipList) {
         const byDate = new Map();
 
         const consider = (cap) => {
@@ -1220,6 +1401,7 @@
         };
 
         for (const wb of (esriWaybackList || [])) consider(wb);
+        for (const un of (usgsNaipList || [])) consider(un);
         if (googleCur) consider(googleCur);
         if (bingCur) consider(bingCur);
         if (esriCurrent) consider(esriCurrent);
@@ -1275,14 +1457,25 @@
             if (`req_${activeRequestId}` !== reqId) return;
 
             const cachedWb = esriWaybackCache.get(gridKey) || [];
+            const cachedUsgs = state.includeUsgsNaip ? (usgsNaipCache.get(gridKey) || []) : [];
             state.loading = false;
-            rebuildMergedTimeline(gridKey, esriCur, bingCur, googleCur, cachedWb);
+            rebuildMergedTimeline(gridKey, esriCur, bingCur, googleCur, cachedWb, cachedUsgs);
             applyActiveImagerySelection();
 
             if (state.includeWaybackHistory && !esriWaybackCache.has(gridKey)) {
                 fetchEsriWaybackCaptures(center.lon, center.lat).then((esriWb) => {
                     if (`req_${activeRequestId}` !== reqId) return;
-                    rebuildMergedTimeline(gridKey, esriCur, bingCur, googleCur, esriWb);
+                    const curUsgs = state.includeUsgsNaip ? (usgsNaipCache.get(gridKey) || []) : [];
+                    rebuildMergedTimeline(gridKey, esriCur, bingCur, googleCur, esriWb, curUsgs);
+                    applyActiveImagerySelection();
+                }).catch(() => {});
+            }
+
+            if (state.includeUsgsNaip && !usgsNaipCache.has(gridKey)) {
+                fetchUsgsNaipCaptures(center.lon, center.lat).then((usgsList) => {
+                    if (`req_${activeRequestId}` !== reqId) return;
+                    const curWb = esriWaybackCache.get(gridKey) || [];
+                    rebuildMergedTimeline(gridKey, esriCur, bingCur, googleCur, curWb, usgsList);
                     applyActiveImagerySelection();
                 }).catch(() => {});
             }
@@ -2494,6 +2687,7 @@
         if (cap.providerId === 'wme-google-default' || cap.sourceTag === 'Google') return 'GOOG';
         if (cap.providerId === 'esri-builtin' || cap.sourceTag === 'ESRI') return 'ESRI';
         if (cap.providerId === 'bing-builtin' || cap.sourceTag === 'Bing') return 'Bing';
+        if (cap.providerId === 'usgs-naip' || cap.sourceTag === 'USGS') return 'USGS';
         return String(cap.sourceTag || 'AER').slice(0, 4);
     }
 
@@ -2749,8 +2943,9 @@
                 saveSettings();
                 if (esriOlLayer && esriOlLayer.getVisibility()) esriOlLayer.setOpacity(state.opacity);
                 if (bingOlLayer && bingOlLayer.getVisibility()) bingOlLayer.setOpacity(state.opacity);
+                if (usgsOlLayer && usgsOlLayer.getVisibility()) usgsOlLayer.setOpacity(state.opacity);
                 const cap = state.timeline[state.selectedIndex];
-                if (cap && cap.providerId !== 'esri-builtin' && cap.providerId !== 'bing-builtin') {
+                if (cap && cap.providerId !== 'esri-builtin' && cap.providerId !== 'bing-builtin' && cap.providerId !== 'usgs-naip') {
                     emitBus('wme-ida:set-opacity', { providerId: cap.providerId, opacity: state.opacity });
                 }
                 const mo = findMapOverlaysLayer();
@@ -2854,12 +3049,14 @@
         sideUi.cleanFooterCb.checked = state.cleanFooterClutter;
         sideUi.collapseEeToggle.checked = state.collapseWmeAdditionalImagery;
         sideUi.waybackToggle.checked = state.includeWaybackHistory;
+        sideUi.usgsToggle.checked = state.includeUsgsNaip;
         sideUi.bingToggle.checked = state.includeBingAerial;
     }
 
     function getCaptureSourceBadge(c) {
-        const tag = c.sourceTag || (c.providerId === 'esri-builtin' ? 'ESRI' : (c.providerId === 'bing-builtin' ? 'Bing' : 'Aerial'));
+        const tag = c.sourceTag || (c.providerId === 'esri-builtin' ? 'ESRI' : (c.providerId === 'bing-builtin' ? 'Bing' : (c.providerId === 'usgs-naip' ? 'USGS' : 'Aerial')));
         if (tag === 'ESRI') return { text: 'ESRI', bg: '#e0f2f1', fg: '#00695c' };
+        if (tag === 'USGS') return { text: 'USGS', bg: '#e6f4ea', fg: '#137333' };
         if (tag === 'Bing') return { text: 'Bing', bg: '#ede7f6', fg: '#4527a0' };
         if (tag === 'PNEO') return { text: 'PNEO', bg: '#fff3e0', fg: '#b06000' };
         if (tag === 'Google') return { text: 'Google', bg: '#f1f3f4', fg: '#3c4043' };
@@ -3079,6 +3276,7 @@
         sideUi.cleanFooterCb = el('input', { type: 'checkbox' });
         sideUi.collapseEeToggle = el('input', { type: 'checkbox' });
         sideUi.waybackToggle = el('input', { type: 'checkbox' });
+        sideUi.usgsToggle = el('input', { type: 'checkbox' });
         sideUi.bingToggle = el('input', { type: 'checkbox' });
         sideUi.sourceSummaryWrap = el('div', { style: { marginBottom: '10px' } });
         sideUi.listWrap = el('div', { style: { maxHeight: '260px', overflowY: 'auto', marginTop: '4px' } });
@@ -3138,8 +3336,9 @@
                     ),
                     makeChk(sideUi.cleanFooterCb, 'Hide wasted footer links (keep Keyboard shortcuts)', 'Hides Imagery copyright, Terms, Notices, Get help, and Editing Forum in the bottom strip'),
                     makeChk(sideUi.collapseEeToggle, 'Collapse WME Additional Imagery list'),
-                    makeChk(sideUi.bingToggle, 'Include Bing Aerial dated captures on timeline'),
+                    makeChk(sideUi.usgsToggle, 'Include USGS/USDA NAIP public-domain aerials (rural fallback)', '100% public-domain U.S. orthoimagery fetched in the background — often years newer than Esri/Google in remote counties'),
                     makeChk(sideUi.waybackToggle, 'Include Esri Wayback historical archive dates'),
+                    makeChk(sideUi.bingToggle, 'Include Bing Aerial dates (visual reference only)', 'Optional visual date check — note Waze external-source rules prohibit tracing geometry from Bing Maps'),
                     resetPosBtn
                 ),
                 el('div', { style: { fontWeight: '700', marginBottom: '4px' }, textContent: 'Latest by Source (at Map Center)' }),
@@ -3190,6 +3389,13 @@
             state.collapseWmeAdditionalImagery = sideUi.collapseEeToggle.checked;
             saveSettings();
             syncWmeLayerSwitcherCollapsible();
+        });
+
+        sideUi.usgsToggle.addEventListener('change', () => {
+            state.includeUsgsNaip = sideUi.usgsToggle.checked;
+            if (!state.includeUsgsNaip) setUsgsLayerCapture(null);
+            saveSettings();
+            refreshViewportImagery();
         });
 
         sideUi.bingToggle.addEventListener('change', () => {
@@ -3244,7 +3450,8 @@
             const bingCur = bingCaptureCache.get(gridKey) || null;
             const googleCur = googleCaptureCache.get(gridKey) || null;
             const esriWb = esriWaybackCache.get(gridKey) || [];
-            rebuildMergedTimeline(gridKey, esriCur, bingCur, googleCur, esriWb);
+            const usgsList = state.includeUsgsNaip ? (usgsNaipCache.get(gridKey) || []) : [];
+            rebuildMergedTimeline(gridKey, esriCur, bingCur, googleCur, esriWb, usgsList);
             applyActiveImagerySelection();
         });
     }
