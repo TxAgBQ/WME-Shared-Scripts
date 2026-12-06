@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WME Imagery Date Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.06.08
-// @description  Unified recency-and-quality-first overhead imagery timeline for WME. Merges dated captures (Esri + Wayback, public-domain USGS/USDA NAIP, WME Google Satellite, and optional layers) onto a movable bar or thin footer strip. Display only: WME map data is never edited.
+// @version      2026.12.06.09
+// @description  Unified recency-and-quality-first overhead imagery timeline for WME using strictly legal sources (WME Google Satellite, WME PNEO, public-domain USGS/USDA NAIP, and open Copernicus Sentinel-2) on a movable bar or thin footer strip. Display only.
 // @author       TxAgBQ
 // @license      MIT
 // @homepageURL  https://greasyfork.org/en/scripts/609422-wme-imagery-date-assist
@@ -19,11 +19,6 @@
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
-// @connect      services.arcgisonline.com
-// @connect      s3-us-west-2.amazonaws.com
-// @connect      metadata.maptiles.arcgis.com
-// @connect      wayback.maptiles.arcgis.com
-// @connect      tiles.virtualearth.net
 // @connect      khmdb.google.com
 // @connect      planetarycomputer.microsoft.com
 // @run-at       document-end
@@ -36,23 +31,15 @@
 
     const SCRIPT_ID = 'wme-imagery-date-assist';
     const SCRIPT_NAME = 'WME Imagery Date Assist';
-    const SCRIPT_VERSION = '2026.12.06.08';
+    const SCRIPT_VERSION = '2026.12.06.09';
     const LAYER_CHECKBOX_NAME = 'Imagery Date Assist';
 
-    const ESRI_OL_UNIQUE_NAME = '__wme_imagery_date_assist_esri';
-    const BING_OL_UNIQUE_NAME = '__wme_imagery_date_assist_bing';
     const USGS_OL_UNIQUE_NAME = '__wme_imagery_date_assist_usgs';
+    const S2_OL_UNIQUE_NAME = '__wme_imagery_date_assist_s2';
 
     const SETTINGS_KEY = 'wme_imagery_date_assist_settings_v2';
     const LEGACY_SETTINGS_KEY = 'wme_imagery_date_assist_settings_v1';
-    const WAYBACK_CONFIG_CACHE_KEY = 'wme_imagery_date_assist_wbcfg_v1';
-    const WAYBACK_CONFIG_TTL_MS = 24 * 60 * 60 * 1000;
 
-    const ESRI_IDENTIFY_URL = 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/identify';
-    const ESRI_CURRENT_TILE_TPL = 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}';
-    const WAYBACK_CONFIG_URL = 'https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json';
-    const WAYBACK_TILE_PREFIX = 'https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile';
-    const BING_TILE_GEN = '14539';
     const PC_STAC_SEARCH_URL = 'https://planetarycomputer.microsoft.com/api/stac/v1/search';
     const PC_MOSAIC_REGISTER_URL = 'https://planetarycomputer.microsoft.com/api/data/v1/mosaic/register';
     const PC_DATA_PREFIX = 'https://planetarycomputer.microsoft.com/api/data/v1';
@@ -61,25 +48,21 @@
     const pageObj = (o) => (typeof cloneInto === 'function' ? cloneInto(o, pageWin) : o);
 
     let sdk = null;
-    let esriOlLayer = null;
-    let bingOlLayer = null;
     let usgsOlLayer = null;
+    let s2OlLayer = null;
     let moveDebounceTimer = null;
     let suppressCheckboxEvent = false;
     let activeRequestId = 0;
     let openDropdownCleanup = null;
 
     // Spatial caches (~1.1km grid cell "lat2,lon2")
-    const esriCurrentCache = new Map();
-    const esriWaybackCache = new Map();
-    const bingCaptureCache = new Map();
     const googleCaptureCache = new Map();
     const usgsNaipCache = new Map();
     const usgsMosaicPromiseByYear = new Map();
+    const sentinel2Cache = new Map();
     const providerCapturesByGrid = new Map(); // gridKey -> Map(providerId -> Capture[])
     const registeredProviders = new Map();    // providerId -> metadata
 
-    let waybackCheckpointsPromise = null;
     let geTmRootPromise = null;
     const gePacketCache = new Map();
 
@@ -107,9 +90,9 @@
         cleanFooterClutter: true,
         collapseUnderSatellite: false,
         collapseWmeAdditionalImagery: true,
-        includeWaybackHistory: true,
         includeUsgsNaip: true,
-        includeBingAerial: false
+        includeSentinel2: true,
+        includeSentinelOnTimeline: false
     };
 
     function loadSettings() {
@@ -137,9 +120,9 @@
                 cleanFooterClutter: p.cleanFooterClutter !== undefined ? Boolean(p.cleanFooterClutter) : true,
                 collapseUnderSatellite: Boolean(p.collapseUnderSatellite),
                 collapseWmeAdditionalImagery: p.collapseWmeAdditionalImagery !== undefined ? Boolean(p.collapseWmeAdditionalImagery) : true,
-                includeWaybackHistory: p.includeWaybackHistory !== undefined ? Boolean(p.includeWaybackHistory) : true,
                 includeUsgsNaip: p.includeUsgsNaip !== undefined ? Boolean(p.includeUsgsNaip) : true,
-                includeBingAerial: p.includeBingAerial !== undefined ? Boolean(p.includeBingAerial) : false
+                includeSentinel2: p.includeSentinel2 !== undefined ? Boolean(p.includeSentinel2) : true,
+                includeSentinelOnTimeline: Boolean(p.includeSentinelOnTimeline)
             };
         } catch (_) {
             return { ...defaultSettings };
@@ -177,9 +160,9 @@
                 cleanFooterClutter: state.cleanFooterClutter,
                 collapseUnderSatellite: state.collapseUnderSatellite,
                 collapseWmeAdditionalImagery: state.collapseWmeAdditionalImagery,
-                includeWaybackHistory: state.includeWaybackHistory,
                 includeUsgsNaip: state.includeUsgsNaip,
-                includeBingAerial: state.includeBingAerial
+                includeSentinel2: state.includeSentinel2,
+                includeSentinelOnTimeline: state.includeSentinelOnTimeline
             }));
         } catch (_) {}
     }
@@ -191,28 +174,27 @@
         {
             value: 'newest',
             shortLabel: '\u2605 Auto: Newest',
-            title: 'Always selects the strictly newest dated capture at the map center, regardless of source (Aerial, ESRI, Bing, or Google). Drag the slider or click \u25C0/\u25B6 to inspect older dates; click >| to return to Newest.'
+            title: 'Always selects the strictly newest dated capture at the map center across enabled legal sources (WME Google, USGS/USDA NAIP, or companion aerial providers). Drag the slider or click \u25C0/\u25B6 to inspect older dates; click >| to return to Newest.'
         },
         {
             value: 'sharpest',
             shortLabel: '\u25C6 Best Quality',
-            title: 'Prefers ultra-sharp 7cm aerial photography over lower-resolution 30cm-50cm satellite imagery even if a satellite pass is slightly newer.'
+            title: 'Prefers higher-resolution orthoimagery over lower-resolution passes even if a coarser pass is slightly newer.'
         },
         {
             value: 'pneo',
             shortLabel: 'WME PNEO',
-            title: 'Activates Waze Additional Imagery (Airbus/Maxar Earth Engine mosaic) and hides conflicting overlays. Capture dates are not exposed by Google.'
+            title: 'Activates Waze Additional Imagery (Waze-licensed Airbus/Maxar/Sentinel mosaic) and hides conflicting overlays.'
         },
         {
-            value: 'map-overlays',
-            shortLabel: 'Map Overlays',
-            title: 'Hands display back to your Map Overlays Chrome extension (useful for undated layers like Apple or HERE; Esri and Bing are already included with dates on the timeline).',
-            requiresExtension: true
+            value: 'sentinel-s2',
+            shortLabel: 'Copernicus S2',
+            title: 'Shows the latest cloud-free EU Copernicus Sentinel-2 pass (100% open legal license, flown every 3-5 days at 10m resolution) to spot brand-new highway corridors or construction grading.'
         },
         {
             value: 'off',
             shortLabel: 'Imagery Off',
-            title: 'Turns off all updated imagery overlays (Aerial, ESRI, Bing, PNEO, Map Overlays) and shows only default Waze satellite imagery.'
+            title: 'Turns off all updated imagery overlays and shows only default Waze satellite imagery.'
         }
     ];
 
@@ -289,6 +271,21 @@
             `<path d="M-0.4 14.6C2.8 13.1 6.4 14.4 9.5 17.2C12.5 19.8 16.4 19.9 21.6 17.3L21.2 20.2C15.6 22.8 10.9 22.5 7.2 19.4C4.7 17.3 2.1 16.7 -0.4 18.2Z" fill="#F5F9FF"/>` +
             `</g>` +
             `<circle cx="12" cy="12" r="10.6" fill="none" stroke="rgba(12,52,125,0.35)" stroke-width="0.7"/>`;
+        return svg;
+    }
+
+    function createCopernicusSvg(px = 15) {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('width', String(px));
+        svg.setAttribute('height', String(px));
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.style.display = 'block';
+        svg.innerHTML =
+            `<circle cx="12" cy="12" r="10.4" fill="#003399"/>` +
+            `<circle cx="12.5" cy="12" r="6.2" fill="none" stroke="#FFCC00" stroke-width="1.8" stroke-dasharray="28 9"/>` +
+            `<circle cx="17.6" cy="7.3" r="1.9" fill="#FFFFFF"/>` +
+            `<text x="11.6" y="15.1" text-anchor="middle" fill="#FFFFFF" font-family="Arial,sans-serif" font-weight="700" font-size="7.8">S2</text>`;
         return svg;
     }
 
@@ -476,107 +473,6 @@
         const p = String(dateIso || '').split('-').map(Number);
         if (p.length !== 3) return 0;
         return Date.UTC(p[0], p[1] - 1, p[2]);
-    }
-
-    // =========================================================================
-    // Dated Metadata Fetchers: Esri Current, Esri Wayback, & Bing Aerial
-    // =========================================================================
-    async function fetchEsriCurrentCapture(lon, lat, zoom) {
-        const gridKey = `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`;
-        if (esriCurrentCache.has(gridKey)) return esriCurrentCache.get(gridKey);
-
-        const d = 0.002;
-        const extent = `${(lon - d).toFixed(5)},${(lat - d).toFixed(5)},${(lon + d).toFixed(5)},${(lat + d).toFixed(5)}`;
-        const url = `${ESRI_IDENTIFY_URL}?f=json&geometry=${lon.toFixed(5)},${lat.toFixed(5)}&geometryType=esriGeometryPoint&sr=4326&mapExtent=${extent}&imageDisplay=1024,768,96&tolerance=1&returnGeometry=false`;
-
-        const json = await gmGetJson(url);
-        const results = Array.isArray(json && json.results) ? json.results : [];
-        const effZ = Math.min(19, Math.max(12, Math.round(Number(zoom) || 19)));
-
-        let candidates = results.filter((r) => {
-            const a = r && r.attributes;
-            if (!a) return false;
-            return effZ >= Number(a.MinMapLevel || 0) && effZ <= Number(a.MaxMapLevel || 23);
-        });
-        if (!candidates.length) candidates = results;
-
-        let best = null;
-        for (const c of candidates) {
-            const a = c.attributes || {};
-            const dateIso = parseYyyyMmDdToIso(a['DATE (YYYYMMDD)']) || parseYyyyMmDdToIso(a.SRC_DATE2);
-            if (!dateIso) continue;
-            const resM = Number(a['RESOLUTION (M)']) || 0.3;
-            const sourceInfo = [a.SOURCE, a.SOURCE_INFO].filter(Boolean).join(' \u00B7 ') || 'Esri Satellite';
-            best = {
-                id: `esri-current:${dateIso}`,
-                providerId: 'esri-builtin',
-                sourceTag: 'ESRI',
-                subType: 'current',
-                releaseNum: null,
-                dateIso,
-                timestampMs: isoToUtcMs(dateIso),
-                resolutionM: resM,
-                sourceLabel: `ESRI \u00B7 ${Math.round(resM * 100)}cm (${sourceInfo})`,
-                isLatestForProvider: true
-            };
-            break;
-        }
-
-        if (esriCurrentCache.size > 100) esriCurrentCache.delete(esriCurrentCache.keys().next().value);
-        esriCurrentCache.set(gridKey, best);
-        return best;
-    }
-
-    async function fetchBingAerialCapture(lon, lat, zoom) {
-        if (!state.includeBingAerial) return null;
-        const gridKey = `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`;
-        if (bingCaptureCache.has(gridKey)) return bingCaptureCache.get(gridKey);
-
-        const effZ = Math.min(19, Math.max(14, Math.round(Number(zoom) || 19)));
-        const { x, y } = lonLatToTileXY(lon, lat, effZ);
-        const qk = tileXYToQuadKey(x, y, effZ);
-        const url = `https://ecn.t0.tiles.virtualearth.net/tiles/a${qk}.jpeg?g=${BING_TILE_GEN}&n=z`;
-
-        let cap = null;
-        try {
-            const hdrs = await gmHeadHeaders(url, 7000);
-            const rangeRaw = hdrs['x-ve-tilemeta-capturedatesrange'] || '';
-            const maxYyMm = hdrs['x-ve-tilemeta-capturedatemaxyymm'] || '';
-            let dateIso = null;
-            let rangeNote = '';
-
-            if (rangeRaw.includes('-')) {
-                const parts = rangeRaw.split('-');
-                const startIso = parseYyyyMmDdToIso(parts[0]);
-                const endIso = parseYyyyMmDdToIso(parts[1]);
-                dateIso = endIso || startIso;
-                if (startIso && endIso && startIso !== endIso) {
-                    rangeNote = ` (mosaic window ${startIso} to ${endIso})`;
-                }
-            } else if (/^\d{4}$/.test(maxYyMm)) {
-                const yy = Number(maxYyMm.slice(0, 2));
-                const mm = maxYyMm.slice(2, 4);
-                const yyyy = yy >= 70 ? 1900 + yy : 2000 + yy;
-                dateIso = `${yyyy}-${mm}-01`;
-            }
-
-            if (dateIso) {
-                cap = {
-                    id: `bing-aerial:${dateIso}`,
-                    providerId: 'bing-builtin',
-                    sourceTag: 'Bing',
-                    dateIso,
-                    timestampMs: isoToUtcMs(dateIso),
-                    resolutionM: 0.30,
-                    sourceLabel: `Bing \u00B7 30cm Aerial${rangeNote}`,
-                    isLatestForProvider: true
-                };
-            }
-        } catch (_) {}
-
-        if (bingCaptureCache.size > 100) bingCaptureCache.delete(bingCaptureCache.keys().next().value);
-        bingCaptureCache.set(gridKey, cap);
-        return cap;
     }
 
     // =========================================================================
@@ -808,107 +704,6 @@
         return cap;
     }
 
-    async function getWaybackCheckpoints() {
-        if (waybackCheckpointsPromise) return waybackCheckpointsPromise;
-        waybackCheckpointsPromise = (async () => {
-            try {
-                const rawCached = GM_getValue(WAYBACK_CONFIG_CACHE_KEY, '');
-                if (rawCached) {
-                    const parsed = JSON.parse(rawCached);
-                    if (parsed && Array.isArray(parsed.checkpoints) &&
-                        typeof parsed.savedAt === 'number' && (Date.now() - parsed.savedAt) < WAYBACK_CONFIG_TTL_MS) {
-                        return parsed.checkpoints;
-                    }
-                }
-            } catch (_) {}
-
-            const cfg = await gmGetJson(WAYBACK_CONFIG_URL, 12000);
-            const all = [];
-            for (const [releaseNum, val] of Object.entries(cfg || {})) {
-                if (!val || !val.metadataLayerUrl || !val.itemTitle) continue;
-                const m = String(val.itemTitle).match(/(\d{4}-\d{2}-\d{2})/);
-                all.push({
-                    releaseNum,
-                    releaseDate: m ? m[1] : '',
-                    metadataLayerUrl: val.metadataLayerUrl
-                });
-            }
-            all.sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
-
-            const targetCount = 9;
-            const picked = [];
-            if (all.length <= targetCount) {
-                picked.push(...all);
-            } else {
-                for (let i = 0; i < targetCount; i++) {
-                    const idx = Math.min(all.length - 1, Math.round((i * (all.length - 1)) / (targetCount - 1)));
-                    picked.push(all[idx]);
-                }
-            }
-
-            try {
-                GM_setValue(WAYBACK_CONFIG_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), checkpoints: picked }));
-            } catch (_) {}
-            return picked;
-        })();
-        return waybackCheckpointsPromise;
-    }
-
-    async function fetchEsriWaybackCaptures(lon, lat) {
-        if (!state.includeWaybackHistory) return [];
-        const gridKey = `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`;
-        if (esriWaybackCache.has(gridKey)) return esriWaybackCache.get(gridKey);
-
-        let checkpoints = [];
-        try {
-            checkpoints = await getWaybackCheckpoints();
-        } catch (_) {
-            return [];
-        }
-
-        const queries = checkpoints.map(async (cp) => {
-            const url = `${cp.metadataLayerUrl}/4/query?f=json&geometry=${lon.toFixed(5)},${lat.toFixed(5)}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=SRC_DATE,SRC_DATE2,SRC_RES,NICE_NAME&returnGeometry=false`;
-            try {
-                const res = await gmGetJson(url, 8000);
-                const feat = res && Array.isArray(res.features) && res.features[0];
-                if (!feat || !feat.attributes) return null;
-                const attr = feat.attributes;
-                let dateIso = parseYyyyMmDdToIso(attr.SRC_DATE);
-                if (!dateIso && typeof attr.SRC_DATE2 === 'number') {
-                    const d = new Date(attr.SRC_DATE2);
-                    dateIso = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
-                }
-                if (!dateIso) return null;
-                const resM = Number(attr.SRC_RES) || 0.5;
-                return {
-                    id: `esri-wb:${cp.releaseNum}:${dateIso}`,
-                    providerId: 'esri-builtin',
-                    sourceTag: 'ESRI',
-                    subType: 'wayback',
-                    releaseNum: cp.releaseNum,
-                    dateIso,
-                    timestampMs: isoToUtcMs(dateIso),
-                    resolutionM: resM,
-                    sourceLabel: `ESRI Archive \u00B7 ${Math.round(resM * 100)}cm (${attr.NICE_NAME || 'Wayback'})`,
-                    isLatestForProvider: false
-                };
-            } catch (_) {
-                return null;
-            }
-        });
-
-        const settled = await Promise.all(queries);
-        const byDate = new Map();
-        for (const item of settled) {
-            if (item && !byDate.has(item.dateIso)) byDate.set(item.dateIso, item);
-        }
-
-        const list = Array.from(byDate.values()).sort((a, b) => a.timestampMs - b.timestampMs);
-        if (esriWaybackCache.size > 60) esriWaybackCache.delete(esriWaybackCache.keys().next().value);
-        esriWaybackCache.set(gridKey, list);
-        return list;
-    }
-
     async function fetchUsgsNaipCaptures(lon, lat) {
         if (!state.includeUsgsNaip) return [];
         const gridKey = `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`;
@@ -984,8 +779,51 @@
         return p;
     }
 
+    async function fetchSentinel2Captures(lon, lat) {
+        if (!state.includeSentinel2) return [];
+        const gridKey = `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`;
+        if (sentinel2Cache.has(gridKey)) return sentinel2Cache.get(gridKey);
+
+        let list = [];
+        try {
+            const res = await gmPostJson(PC_STAC_SEARCH_URL, {
+                collections: ['sentinel-2-l2a'],
+                intersects: { type: 'Point', coordinates: [Number(lon.toFixed(5)), Number(lat.toFixed(5))] },
+                query: { 'eo:cloud_cover': { lt: 15 } },
+                limit: 5,
+                sortby: [{ field: 'properties.datetime', direction: 'desc' }]
+            }, 9000);
+            const feats = Array.isArray(res && res.features) ? res.features : [];
+            const byDate = new Map();
+            feats.forEach((f, idx) => {
+                const props = (f && f.properties) || {};
+                const dt = typeof props.datetime === 'string' ? props.datetime.slice(0, 10) : '';
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || byDate.has(dt) || !f.id) return;
+                const clouds = Math.round(Number(props['eo:cloud_cover']) || 0);
+                byDate.set(dt, {
+                    id: `copernicus-s2:${dt}`,
+                    providerId: 'copernicus-s2',
+                    sourceTag: 'S2',
+                    s2ItemId: f.id,
+                    dateIso: dt,
+                    timestampMs: isoToUtcMs(dt),
+                    resolutionM: 10.0,
+                    sourceLabel: `Copernicus Sentinel-2 \u00B7 10m Open License (${clouds}% cloud)`,
+                    isLatestForProvider: idx === 0
+                });
+            });
+            list = Array.from(byDate.values()).sort((a, b) => a.timestampMs - b.timestampMs);
+        } catch (_) {
+            return [];
+        }
+
+        if (sentinel2Cache.size > 80) sentinel2Cache.delete(sentinel2Cache.keys().next().value);
+        sentinel2Cache.set(gridKey, list);
+        return list;
+    }
+
     // =========================================================================
-    // OpenLayers Tile Layers (Esri + Bing Overzoom) & Conflict Resolution
+    // OpenLayers Tile Layers (USGS/USDA NAIP & Copernicus S2) & Layer Control
     // =========================================================================
     function getOLMap() {
         try {
@@ -1015,112 +853,6 @@
                 olMap.setLayerIndex(layer, desired);
             }
         }
-    }
-
-    function ensureEsriLayer() {
-        const olMap = getOLMap();
-        const OL = pageWin.OpenLayers;
-        if (!olMap || !OL || !OL.Layer || !OL.Layer.XYZ) return null;
-
-        if (!esriOlLayer) {
-            const existing = (olMap.layers || []).find((l) => l.uniqueName === ESRI_OL_UNIQUE_NAME);
-            if (existing) {
-                esriOlLayer = existing;
-            } else {
-                const fullRes = Array.isArray(olMap.resolutions) ? olMap.resolutions : undefined;
-                const serverRes = fullRes && fullRes.length > 20 ? fullRes.slice(0, 20) : undefined;
-                const opts = {
-                    uniqueName: ESRI_OL_UNIQUE_NAME,
-                    isBaseLayer: false,
-                    visibility: false,
-                    opacity: state.opacity,
-                    projection: 'EPSG:900913',
-                    transitionEffect: 'resize',
-                    tileWidth: 256,
-                    tileHeight: 256,
-                    zoomOffset: 0
-                };
-                if (fullRes) opts.resolutions = fullRes;
-                if (serverRes) opts.serverResolutions = serverRes;
-
-                esriOlLayer = new OL.Layer.XYZ('Esri World Imagery (Date Assist)', [ESRI_CURRENT_TILE_TPL], pageObj(opts));
-                olMap.addLayer(esriOlLayer);
-            }
-        }
-        positionBelowRoads(olMap, esriOlLayer);
-        return esriOlLayer;
-    }
-
-    function ensureBingLayer() {
-        const olMap = getOLMap();
-        const OL = pageWin.OpenLayers;
-        if (!olMap || !OL || !OL.Layer || !OL.Layer.XYZ) return null;
-
-        if (!bingOlLayer) {
-            const existing = (olMap.layers || []).find((l) => l.uniqueName === BING_OL_UNIQUE_NAME);
-            if (existing) {
-                bingOlLayer = existing;
-            } else {
-                const fullRes = Array.isArray(olMap.resolutions) ? olMap.resolutions : undefined;
-                // Bing Aerial supports native zoom 0..20, overzooms cleanly to 21..22
-                const serverRes = fullRes && fullRes.length > 21 ? fullRes.slice(0, 21) : undefined;
-                const opts = {
-                    uniqueName: BING_OL_UNIQUE_NAME,
-                    isBaseLayer: false,
-                    visibility: false,
-                    opacity: state.opacity,
-                    projection: 'EPSG:900913',
-                    transitionEffect: 'resize',
-                    tileWidth: 256,
-                    tileHeight: 256,
-                    zoomOffset: 0,
-                    getURL: function (bounds) {
-                        const xyz = this.getXYZ(bounds);
-                        const qk = tileXYToQuadKey(xyz.x, xyz.y, xyz.z);
-                        const sub = Math.abs(xyz.x + xyz.y) % 4;
-                        return `https://ecn.t${sub}.tiles.virtualearth.net/tiles/a${qk}.jpeg?g=${BING_TILE_GEN}&n=z`;
-                    }
-                };
-                if (fullRes) opts.resolutions = fullRes;
-                if (serverRes) opts.serverResolutions = serverRes;
-
-                bingOlLayer = new OL.Layer.XYZ('Bing Aerial (Date Assist)', ['https://ecn.t0.tiles.virtualearth.net/tiles/a0.jpeg'], pageObj(opts));
-                olMap.addLayer(bingOlLayer);
-            }
-        }
-        positionBelowRoads(olMap, bingOlLayer);
-        return bingOlLayer;
-    }
-
-    function setEsriLayerCapture(captureOrNull) {
-        const layer = ensureEsriLayer();
-        if (!layer) return;
-        if (!captureOrNull) {
-            layer.setVisibility(false);
-            return;
-        }
-        const tpl = (captureOrNull.subType === 'wayback' && captureOrNull.releaseNum)
-            ? `${WAYBACK_TILE_PREFIX}/${captureOrNull.releaseNum}/\${z}/\${y}/\${x}`
-            : ESRI_CURRENT_TILE_TPL;
-        const curUrl = Array.isArray(layer.url) ? layer.url[0] : layer.url;
-        const changed = curUrl !== tpl;
-        layer.url = [tpl];
-        layer.setOpacity(state.opacity);
-        positionBelowRoads(getOLMap(), layer);
-        layer.setVisibility(true);
-        if (changed && typeof layer.redraw === 'function') layer.redraw(true);
-    }
-
-    function setBingLayerActive(active) {
-        const layer = ensureBingLayer();
-        if (!layer) return;
-        if (!active) {
-            layer.setVisibility(false);
-            return;
-        }
-        layer.setOpacity(state.opacity);
-        positionBelowRoads(getOLMap(), layer);
-        layer.setVisibility(true);
     }
 
     function ensureUsgsLayer() {
@@ -1176,6 +908,58 @@
             layer.setVisibility(true);
             if (changed && typeof layer.redraw === 'function') layer.redraw(true);
         });
+    }
+
+    function ensureSentinel2Layer() {
+        const olMap = getOLMap();
+        const OL = pageWin.OpenLayers;
+        if (!olMap || !OL || !OL.Layer || !OL.Layer.XYZ) return null;
+
+        if (!s2OlLayer) {
+            const existing = (olMap.layers || []).find((l) => l.uniqueName === S2_OL_UNIQUE_NAME);
+            if (existing) {
+                s2OlLayer = existing;
+            } else {
+                const fullRes = Array.isArray(olMap.resolutions) ? olMap.resolutions : undefined;
+                // Sentinel-2 native 10m resolution corresponds to ~z=15; client overzoom scales smoothly to z=16..22
+                const serverRes = fullRes && fullRes.length > 16 ? fullRes.slice(0, 16) : undefined;
+                const opts = {
+                    uniqueName: S2_OL_UNIQUE_NAME,
+                    isBaseLayer: false,
+                    visibility: false,
+                    opacity: state.opacity,
+                    projection: 'EPSG:900913',
+                    transitionEffect: 'resize',
+                    tileWidth: 256,
+                    tileHeight: 256,
+                    zoomOffset: 0
+                };
+                if (fullRes) opts.resolutions = fullRes;
+                if (serverRes) opts.serverResolutions = serverRes;
+
+                s2OlLayer = new OL.Layer.XYZ('Copernicus Sentinel-2 (Date Assist)', [''], pageObj(opts));
+                olMap.addLayer(s2OlLayer);
+            }
+        }
+        positionBelowRoads(olMap, s2OlLayer);
+        return s2OlLayer;
+    }
+
+    function setSentinel2LayerCapture(captureOrNull) {
+        const layer = ensureSentinel2Layer();
+        if (!layer) return;
+        if (!captureOrNull || !captureOrNull.s2ItemId) {
+            layer.setVisibility(false);
+            return;
+        }
+        const tpl = `${PC_DATA_PREFIX}/item/tiles/WebMercatorQuad/\${z}/\${x}/\${y}@1x?collection=sentinel-2-l2a&item=${encodeURIComponent(captureOrNull.s2ItemId)}&assets=visual&format=jpeg`;
+        const curUrl = Array.isArray(layer.url) ? layer.url[0] : layer.url;
+        const changed = curUrl !== tpl;
+        layer.url = [tpl];
+        layer.setOpacity(state.opacity);
+        positionBelowRoads(getOLMap(), layer);
+        layer.setVisibility(true);
+        if (changed && typeof layer.redraw === 'function') layer.redraw(true);
     }
 
     function findMapOverlaysLayer() {
@@ -1256,14 +1040,12 @@
     }
 
     function applyActiveImagerySelection() {
-        state.mapOverlaysDetected = Boolean(findMapOverlaysLayer() || document.getElementById('waze-map-overlay'));
         const effMode = getEffectiveMode();
 
         // 'off' turns off THIS script's updated overlays and leaves default Waze satellite imagery ON
         if (effMode === 'off') {
-            setEsriLayerCapture(null);
-            setBingLayerActive(false);
             setUsgsLayerCapture(null);
+            setSentinel2LayerCapture(null);
             emitBus('wme-ida:select-capture', { providerId: null });
             setMapOverlaysExtensionVisible(false);
             setWmeAdditionalImageryVisible(false);
@@ -1273,9 +1055,8 @@
         }
 
         if (effMode === 'pneo') {
-            setEsriLayerCapture(null);
-            setBingLayerActive(false);
             setUsgsLayerCapture(null);
+            setSentinel2LayerCapture(null);
             emitBus('wme-ida:select-capture', { providerId: null });
             setMapOverlaysExtensionVisible(false);
             setWmeSatelliteBaseVisible(true);
@@ -1284,13 +1065,16 @@
             return;
         }
 
-        if (effMode === 'map-overlays') {
-            setEsriLayerCapture(null);
-            setBingLayerActive(false);
+        if (effMode === 'sentinel-s2') {
             setUsgsLayerCapture(null);
             emitBus('wme-ida:select-capture', { providerId: null });
+            setMapOverlaysExtensionVisible(false);
             setWmeAdditionalImageryVisible(false);
-            setMapOverlaysExtensionVisible(true);
+            setWmeSatelliteBaseVisible(true);
+            const gridKey = state.lastCenter ? `${state.lastCenter.lat.toFixed(2)},${state.lastCenter.lon.toFixed(2)}` : '';
+            const s2List = gridKey ? (sentinel2Cache.get(gridKey) || []) : [];
+            const latestS2 = s2List.length ? s2List[s2List.length - 1] : null;
+            setSentinel2LayerCapture(latestS2);
             renderAllUi();
             return;
         }
@@ -1305,29 +1089,20 @@
             : null;
 
         if (!cap || cap.providerId === 'wme-google-default') {
-            setEsriLayerCapture(null);
-            setBingLayerActive(false);
             setUsgsLayerCapture(null);
+            setSentinel2LayerCapture(null);
             emitBus('wme-ida:select-capture', { providerId: null });
-        } else if (cap.providerId === 'esri-builtin') {
-            setBingLayerActive(false);
-            setUsgsLayerCapture(null);
-            emitBus('wme-ida:select-capture', { providerId: null });
-            setEsriLayerCapture(cap);
-        } else if (cap.providerId === 'bing-builtin') {
-            setEsriLayerCapture(null);
-            setUsgsLayerCapture(null);
-            emitBus('wme-ida:select-capture', { providerId: null });
-            setBingLayerActive(true);
         } else if (cap.providerId === 'usgs-naip') {
-            setEsriLayerCapture(null);
-            setBingLayerActive(false);
+            setSentinel2LayerCapture(null);
             emitBus('wme-ida:select-capture', { providerId: null });
             setUsgsLayerCapture(cap);
-        } else {
-            setEsriLayerCapture(null);
-            setBingLayerActive(false);
+        } else if (cap.providerId === 'copernicus-s2') {
             setUsgsLayerCapture(null);
+            emitBus('wme-ida:select-capture', { providerId: null });
+            setSentinel2LayerCapture(cap);
+        } else {
+            setUsgsLayerCapture(null);
+            setSentinel2LayerCapture(null);
             emitBus('wme-ida:select-capture', {
                 providerId: cap.providerId,
                 captureId: cap.id,
@@ -1383,7 +1158,7 @@
         return timeline.length - 1;
     }
 
-    function rebuildMergedTimeline(gridKey, esriCurrent, bingCur, googleCur, esriWaybackList, usgsNaipList) {
+    function rebuildMergedTimeline(gridKey, googleCur, usgsNaipList, s2List) {
         const byDate = new Map();
 
         const consider = (cap) => {
@@ -1400,11 +1175,11 @@
             }
         };
 
-        for (const wb of (esriWaybackList || [])) consider(wb);
         for (const un of (usgsNaipList || [])) consider(un);
+        if (state.includeSentinelOnTimeline) {
+            for (const s2 of (s2List || [])) consider(s2);
+        }
         if (googleCur) consider(googleCur);
-        if (bingCur) consider(bingCur);
-        if (esriCurrent) consider(esriCurrent);
 
         const provMap = providerCapturesByGrid.get(gridKey);
         if (provMap) {
@@ -1449,33 +1224,29 @@
         }
 
         try {
-            const [esriCur, bingCur, googleCur] = await Promise.all([
-                fetchEsriCurrentCapture(center.lon, center.lat, zoom).catch(() => null),
-                fetchBingAerialCapture(center.lon, center.lat, zoom).catch(() => null),
-                fetchGoogleDefaultCapture(center.lon, center.lat).catch(() => null)
-            ]);
+            const googleCur = await fetchGoogleDefaultCapture(center.lon, center.lat).catch(() => null);
             if (`req_${activeRequestId}` !== reqId) return;
 
-            const cachedWb = esriWaybackCache.get(gridKey) || [];
             const cachedUsgs = state.includeUsgsNaip ? (usgsNaipCache.get(gridKey) || []) : [];
+            const cachedS2 = state.includeSentinel2 ? (sentinel2Cache.get(gridKey) || []) : [];
             state.loading = false;
-            rebuildMergedTimeline(gridKey, esriCur, bingCur, googleCur, cachedWb, cachedUsgs);
+            rebuildMergedTimeline(gridKey, googleCur, cachedUsgs, cachedS2);
             applyActiveImagerySelection();
-
-            if (state.includeWaybackHistory && !esriWaybackCache.has(gridKey)) {
-                fetchEsriWaybackCaptures(center.lon, center.lat).then((esriWb) => {
-                    if (`req_${activeRequestId}` !== reqId) return;
-                    const curUsgs = state.includeUsgsNaip ? (usgsNaipCache.get(gridKey) || []) : [];
-                    rebuildMergedTimeline(gridKey, esriCur, bingCur, googleCur, esriWb, curUsgs);
-                    applyActiveImagerySelection();
-                }).catch(() => {});
-            }
 
             if (state.includeUsgsNaip && !usgsNaipCache.has(gridKey)) {
                 fetchUsgsNaipCaptures(center.lon, center.lat).then((usgsList) => {
                     if (`req_${activeRequestId}` !== reqId) return;
-                    const curWb = esriWaybackCache.get(gridKey) || [];
-                    rebuildMergedTimeline(gridKey, esriCur, bingCur, googleCur, curWb, usgsList);
+                    const curS2 = state.includeSentinel2 ? (sentinel2Cache.get(gridKey) || []) : [];
+                    rebuildMergedTimeline(gridKey, googleCur, usgsList, curS2);
+                    applyActiveImagerySelection();
+                }).catch(() => {});
+            }
+
+            if (state.includeSentinel2 && !sentinel2Cache.has(gridKey)) {
+                fetchSentinel2Captures(center.lon, center.lat).then((s2List) => {
+                    if (`req_${activeRequestId}` !== reqId) return;
+                    const curUsgs = state.includeUsgsNaip ? (usgsNaipCache.get(gridKey) || []) : [];
+                    rebuildMergedTimeline(gridKey, googleCur, curUsgs, s2List);
                     applyActiveImagerySelection();
                 }).catch(() => {});
             }
@@ -1502,6 +1273,21 @@
         const rangeMeters = Math.max(80, Math.round((156543.03392 * Math.cos(latRad) * 1100) / Math.pow(2, zoom)));
         const geUrl = `https://earth.google.com/web/@${center.lat.toFixed(6)},${center.lon.toFixed(6)},0a,${rangeMeters}d,35y,0h,0t,0r`;
         pageWin.open(geUrl, '_blank', 'noopener');
+    }
+
+    async function openCopernicusBrowser() {
+        let center = state.lastCenter;
+        let zoom = state.lastZoom || 17;
+        if (sdk) {
+            try {
+                center = await sdk.Map.getMapCenter();
+                zoom = await sdk.Map.getZoomLevel();
+            } catch (_) {}
+        }
+        if (!center) return;
+        const z = Math.min(18, Math.max(10, Math.round(Number(zoom) || 17)));
+        const copUrl = `https://browser.dataspace.copernicus.eu/?dateMode=MOSAIC&lat=${center.lat.toFixed(6)}&lng=${center.lon.toFixed(6)}&zoom=${z}&cloudCoverage=0`;
+        pageWin.open(copUrl, '_blank', 'noopener');
     }
 
     function syncFooterAndRightDock() {
@@ -1533,6 +1319,22 @@
                         openGoogleEarthHistorical();
                     });
                     permalinkBox.insertBefore(geLink, permalinkBox.firstChild);
+                }
+                let copLink = document.getElementById('wida-footer-cop-btn');
+                if (!copLink) {
+                    copLink = document.createElement('a');
+                    copLink.id = 'wida-footer-cop-btn';
+                    copLink.href = '#';
+                    copLink.dataset.widaManaged = '1';
+                    copLink.className = 'wida-footer-ge-link';
+                    copLink.title = 'Open current WME location in Copernicus Browser cloud-free Mosaic (100% open legal Sentinel-2 imagery)';
+                    copLink.appendChild(createCopernicusSvg(15));
+                    copLink.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openCopernicusBrowser();
+                    });
+                    permalinkBox.insertBefore(copLink, geLink);
                 }
             }
         }
@@ -2681,13 +2483,12 @@
 
     function getShortSourceAbbrev(cap, modeVal) {
         if (modeVal === 'pneo') return 'PNEO';
-        if (modeVal === 'map-overlays') return 'OVLY';
+        if (modeVal === 'sentinel-s2') return 'S2';
         if (modeVal === 'off') return 'GOOG';
         if (!cap) return '...';
         if (cap.providerId === 'wme-google-default' || cap.sourceTag === 'Google') return 'GOOG';
-        if (cap.providerId === 'esri-builtin' || cap.sourceTag === 'ESRI') return 'ESRI';
-        if (cap.providerId === 'bing-builtin' || cap.sourceTag === 'Bing') return 'Bing';
         if (cap.providerId === 'usgs-naip' || cap.sourceTag === 'USGS') return 'USGS';
+        if (cap.providerId === 'copernicus-s2' || cap.sourceTag === 'S2') return 'S2';
         return String(cap.sourceTag || 'AER').slice(0, 4);
     }
 
@@ -2784,7 +2585,20 @@
             }
         } else if (state.mode === 'pneo') {
             headline = 'WME PNEO';
-            age = { short: 'Undated', full: 'Earth Engine mosaic does not expose dates', tier: 'neutral' };
+            age = { short: 'Undated', full: 'Waze-licensed Earth Engine mosaic (capture date unexposed)', tier: 'neutral' };
+        } else if (state.mode === 'sentinel-s2') {
+            const s2List = curGridKey ? (sentinel2Cache.get(curGridKey) || []) : [];
+            const latestS2 = s2List.length ? s2List[s2List.length - 1] : null;
+            if (latestS2) {
+                headline = formatFixedPlainDate(latestS2.dateIso);
+                resText = '10m';
+                age = formatCompactAge(latestS2.dateIso);
+                detailTip = `${latestS2.dateIso} \u00B7 ${latestS2.sourceLabel} (${age.full})`;
+            } else {
+                headline = state.loading ? 'Loading...' : 'Copernicus';
+                resText = '10m';
+                age = { short: 'Weekly', full: 'Copernicus Sentinel-2 10m open legal imagery', tier: 'fresh' };
+            }
         } else if (state.mode === 'map-overlays') {
             headline = 'Overlays';
             age = { short: 'Active', full: 'Map Overlays extension layer active', tier: 'neutral' };
@@ -2941,15 +2755,12 @@
                 state.opacity = Math.min(1, Math.max(0.15, Number(opInput.value) / 100));
                 pctText.textContent = `${Math.round(state.opacity * 100)}%`;
                 saveSettings();
-                if (esriOlLayer && esriOlLayer.getVisibility()) esriOlLayer.setOpacity(state.opacity);
-                if (bingOlLayer && bingOlLayer.getVisibility()) bingOlLayer.setOpacity(state.opacity);
                 if (usgsOlLayer && usgsOlLayer.getVisibility()) usgsOlLayer.setOpacity(state.opacity);
+                if (s2OlLayer && s2OlLayer.getVisibility()) s2OlLayer.setOpacity(state.opacity);
                 const cap = state.timeline[state.selectedIndex];
-                if (cap && cap.providerId !== 'esri-builtin' && cap.providerId !== 'bing-builtin' && cap.providerId !== 'usgs-naip') {
+                if (cap && cap.providerId !== 'usgs-naip' && cap.providerId !== 'copernicus-s2') {
                     emitBus('wme-ida:set-opacity', { providerId: cap.providerId, opacity: state.opacity });
                 }
-                const mo = findMapOverlaysLayer();
-                if (mo && state.mode === 'map-overlays') mo.setOpacity(state.opacity);
             });
             frag.appendChild(el('div', { className: 'wida-opacity-slot', title: 'Imagery layer opacity' }, opInput, pctText));
         }
@@ -3048,16 +2859,15 @@
         sideUi.styleSel.value = state.displayStyle;
         sideUi.cleanFooterCb.checked = state.cleanFooterClutter;
         sideUi.collapseEeToggle.checked = state.collapseWmeAdditionalImagery;
-        sideUi.waybackToggle.checked = state.includeWaybackHistory;
         sideUi.usgsToggle.checked = state.includeUsgsNaip;
-        sideUi.bingToggle.checked = state.includeBingAerial;
+        sideUi.s2Toggle.checked = state.includeSentinel2;
+        sideUi.s2TimelineToggle.checked = state.includeSentinelOnTimeline;
     }
 
     function getCaptureSourceBadge(c) {
-        const tag = c.sourceTag || (c.providerId === 'esri-builtin' ? 'ESRI' : (c.providerId === 'bing-builtin' ? 'Bing' : (c.providerId === 'usgs-naip' ? 'USGS' : 'Aerial')));
-        if (tag === 'ESRI') return { text: 'ESRI', bg: '#e0f2f1', fg: '#00695c' };
+        const tag = c.sourceTag || (c.providerId === 'usgs-naip' ? 'USGS' : (c.providerId === 'copernicus-s2' ? 'S2' : 'Aerial'));
         if (tag === 'USGS') return { text: 'USGS', bg: '#e6f4ea', fg: '#137333' };
-        if (tag === 'Bing') return { text: 'Bing', bg: '#ede7f6', fg: '#4527a0' };
+        if (tag === 'S2') return { text: 'S2', bg: '#e0e7ff', fg: '#1e3a8a' };
         if (tag === 'PNEO') return { text: 'PNEO', bg: '#fff3e0', fg: '#b06000' };
         if (tag === 'Google') return { text: 'Google', bg: '#f1f3f4', fg: '#3c4043' };
         return { text: tag, bg: '#e8f0fe', fg: '#174ea6' };
@@ -3137,12 +2947,31 @@
             }
         }, createGoogleEarthLogoSvg(13));
 
+        const makeMiniCopBtn = () => el('button', {
+            type: 'button',
+            title: 'Open Copernicus Browser cloud-free Mosaic at map center',
+            style: { border: '0', background: 'transparent', padding: '0 2px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center' },
+            onclick: (e) => {
+                e.stopPropagation();
+                openCopernicusBrowser();
+            }
+        }, createCopernicusSvg(13));
+
+        // Include latest Copernicus S2 in summary even when kept off the sub-meter auto timeline
+        const curGridKey = state.lastCenter ? `${state.lastCenter.lat.toFixed(2)},${state.lastCenter.lon.toFixed(2)}` : '';
+        const s2Cached = (state.includeSentinel2 && curGridKey) ? (sentinel2Cache.get(curGridKey) || []) : [];
+        if (s2Cached.length && !latestByTag.has('S2')) {
+            latestByTag.set('S2', s2Cached[s2Cached.length - 1]);
+        }
+
         // Dated sources present at this location (sorted newest first)
         const datedSummaryCaps = Array.from(latestByTag.values()).sort((a, b) => b.timestampMs - a.timestampMs);
         for (const cap of datedSummaryCaps) {
             const b = getCaptureSourceBadge(cap);
             const age = formatCompactAge(cap.dateIso);
-            const isAct = (effMode === 'off' && b.text === 'Google') || (activeCap && activeCap.id === cap.id);
+            const isAct = (effMode === 'off' && b.text === 'Google') ||
+                (effMode === 'sentinel-s2' && b.text === 'S2') ||
+                (activeCap && activeCap.id === cap.id);
             const idxInTimeline = state.timeline.indexOf(cap);
             addSummaryRow(
                 b,
@@ -3151,10 +2980,17 @@
                 `Click to view ${b.text} (${cap.sourceLabel})`,
                 () => {
                     if (state.displayStyle === 'simple-toggle') state.displayStyle = 'full';
-                    saveSettings();
-                    if (idxInTimeline >= 0) selectCaptureByIndex(idxInTimeline);
+                    if (idxInTimeline >= 0) {
+                        saveSettings();
+                        selectCaptureByIndex(idxInTimeline);
+                    } else if (b.text === 'S2') {
+                        state.mode = 'sentinel-s2';
+                        state.isHistoricalPin = false;
+                        saveSettings();
+                        applyActiveImagerySelection();
+                    }
                 },
-                b.text === 'Google' ? makeMiniGeBtn() : null
+                b.text === 'Google' ? makeMiniGeBtn() : (b.text === 'S2' ? makeMiniCopBtn() : null)
             );
         }
 
@@ -3275,9 +3111,9 @@
 
         sideUi.cleanFooterCb = el('input', { type: 'checkbox' });
         sideUi.collapseEeToggle = el('input', { type: 'checkbox' });
-        sideUi.waybackToggle = el('input', { type: 'checkbox' });
         sideUi.usgsToggle = el('input', { type: 'checkbox' });
-        sideUi.bingToggle = el('input', { type: 'checkbox' });
+        sideUi.s2Toggle = el('input', { type: 'checkbox' });
+        sideUi.s2TimelineToggle = el('input', { type: 'checkbox' });
         sideUi.sourceSummaryWrap = el('div', { style: { marginBottom: '10px' } });
         sideUi.listWrap = el('div', { style: { maxHeight: '260px', overflowY: 'auto', marginTop: '4px' } });
 
@@ -3336,9 +3172,10 @@
                     ),
                     makeChk(sideUi.cleanFooterCb, 'Hide wasted footer links (keep Keyboard shortcuts)', 'Hides Imagery copyright, Terms, Notices, Get help, and Editing Forum in the bottom strip'),
                     makeChk(sideUi.collapseEeToggle, 'Collapse WME Additional Imagery list'),
-                    makeChk(sideUi.usgsToggle, 'Include USGS/USDA NAIP public-domain aerials (rural fallback)', '100% public-domain U.S. orthoimagery fetched in the background — often years newer than Esri/Google in remote counties'),
-                    makeChk(sideUi.waybackToggle, 'Include Esri Wayback historical archive dates'),
-                    makeChk(sideUi.bingToggle, 'Include Bing Aerial dates (visual reference only)', 'Optional visual date check — note Waze external-source rules prohibit tracing geometry from Bing Maps'),
+                    el('div', { style: { fontWeight: '700', fontSize: '11px', color: '#137333', margin: '8px 0 4px', borderTop: '1px solid #eceff1', paddingTop: '6px' }, textContent: 'Legal / Public-Domain Sources' }),
+                    makeChk(sideUi.usgsToggle, 'USGS/USDA NAIP public-domain aerials (60cm)', '100% U.S. public-domain orthoimagery — often years newer than satellite in rural counties'),
+                    makeChk(sideUi.s2Toggle, 'Copernicus Sentinel-2 weekly cloud-free passes (10m)', '100% open legal EU Copernicus license — flown every 3-5 days to spot major new corridors'),
+                    makeChk(sideUi.s2TimelineToggle, 'Include 10m Sentinel-2 on Auto: Newest slider', 'Off by default so Auto: Newest stays sharp at street zoom; click S2 below anytime to view'),
                     resetPosBtn
                 ),
                 el('div', { style: { fontWeight: '700', marginBottom: '4px' }, textContent: 'Latest by Source (at Map Center)' }),
@@ -3398,15 +3235,15 @@
             refreshViewportImagery();
         });
 
-        sideUi.bingToggle.addEventListener('change', () => {
-            state.includeBingAerial = sideUi.bingToggle.checked;
-            bingCaptureCache.clear();
+        sideUi.s2Toggle.addEventListener('change', () => {
+            state.includeSentinel2 = sideUi.s2Toggle.checked;
+            if (!state.includeSentinel2) setSentinel2LayerCapture(null);
             saveSettings();
             refreshViewportImagery();
         });
 
-        sideUi.waybackToggle.addEventListener('change', () => {
-            state.includeWaybackHistory = sideUi.waybackToggle.checked;
+        sideUi.s2TimelineToggle.addEventListener('change', () => {
+            state.includeSentinelOnTimeline = sideUi.s2TimelineToggle.checked;
             saveSettings();
             refreshViewportImagery();
         });
@@ -3446,12 +3283,10 @@
             if (!providerCapturesByGrid.has(gridKey)) providerCapturesByGrid.set(gridKey, new Map());
             providerCapturesByGrid.get(gridKey).set(resp.providerId, resp.captures);
 
-            const esriCur = esriCurrentCache.get(gridKey) || null;
-            const bingCur = bingCaptureCache.get(gridKey) || null;
             const googleCur = googleCaptureCache.get(gridKey) || null;
-            const esriWb = esriWaybackCache.get(gridKey) || [];
             const usgsList = state.includeUsgsNaip ? (usgsNaipCache.get(gridKey) || []) : [];
-            rebuildMergedTimeline(gridKey, esriCur, bingCur, googleCur, esriWb, usgsList);
+            const s2List = state.includeSentinel2 ? (sentinel2Cache.get(gridKey) || []) : [];
+            rebuildMergedTimeline(gridKey, googleCur, usgsList, s2List);
             applyActiveImagerySelection();
         });
     }
