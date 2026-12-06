@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME UR Assist
 // @namespace    https://github.com/TxAgBQ/WME-Shared-Scripts
-// @version      2026.12.05.14
+// @version      2026.12.06.03
 // @description  Status icons and sticky notes on the UR panel and in the UR-MP list, red X after 72 hours with no Wazer reply, duplicate, school zone, traffic light and lane guidance flags, reply shortcut buttons, Next-UR keys, and a Full Scan link for UR-MP.
 // @author       TxAgBQ
 // @license      MIT
@@ -126,7 +126,7 @@
   // ===== SETTINGS (Tampermonkey storage, shared by beta and production) =====
   const DEFAULT_SHEET_ID = '';   // paste your own URC-E sheet link in the UR Assist tab
   const SHEET_TAB = 'CustomComments';
-  const SHEET_CACHE_HOURS = 12;
+  const SHEET_CACHE_HOURS = 5 / 60;   // re-read the URC-E sheet at least every 5 minutes, so an edit to a reply shows up soon
   const REMINDER_AFTER_DAYS = 4; // propose the sheet's reminder comment after this many days of no reply
   const CLOSE_AFTER_DAYS = 7;    // propose the sheet's close comment after this many days of no reply
  
@@ -140,6 +140,7 @@
     { id: 'schoolzone', icon: 'schoolzone', label: 'School zone', tip: 'Set automatically for school zone reports. Click the flag to clear it; it does not come back.' },
     { id: 'trafficlight', icon: 'trafficlight', label: 'Missing traffic light', tip: 'Set automatically from the report text. Click the flag to clear it; it does not come back.' },
     { id: 'laneguidance', icon: 'laneguidance', label: 'Lane guidance', tip: 'Set automatically from the report text (wrong lane, missing turn lane, lane arrows). Click the flag to clear it.' },
+    { id: 'speedlimit', icon: 'speedlimit', label: 'Speed limit', tip: 'Set automatically from the report text (wrong or new speed limit, not speed cameras). Click the flag to clear it; it does not come back.' },
     { id: 'dupes', icon: 'dupe', label: 'Duplicates', tip: `Same reporter, and either within ${DUPE_METERS} m and ${DUPE_HOURS} h, or back-to-back reports (numbers ${SEQ_ID_GAP} or fewer apart, within ${SEQ_MINUTES} min). A faded dashed icon means a possible duplicate where one report is not loaded on the map yet.` },
     { id: 'popcorn', icon: 'watching', label: 'Popcorn (another editor on it)', tip: 'Another editor replied or filed the report and you have not replied. Click it to dismiss it for that report.' },
     { id: 'overdue', icon: 'xRed', label: `Red X (no reply in ${NO_REPLY_HOURS} h)`, tip: 'No Wazer reply in 72 hours (Map Team counts). Hidden by map work, popcorn and a UR-MP blacklist.' },
@@ -596,6 +597,11 @@
       if (Next.openId !== id) return;
       Header.comments = (details?.comments || []).map(c => ({ role: commentRole(c.userName, c.text), time: c.createdOn }));
       Header.loadedId = id;
+      // The Wazer's own comments count too: many reports start as a bare "General error" and the details come in a reply
+      try {
+        const said = (details?.comments || []).filter(c => commentRole(c.userName, c.text) === 'reporter').map(c => c.text || '').join('\n');
+        if (said.trim()) AutoFlags.flag([[id, `${ur?.description || ''}\n${said}`]]);
+      } catch (e) { /* the flags are only a convenience */ }
       Dupes.scan();
       AutoSend.onOpened(id);
     } catch (e) {
@@ -638,7 +644,8 @@
     closure: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6" fill="#d32f2f"/><rect x="3.6" y="6.8" width="8.8" height="2.4" fill="#fff"/></svg>',
     maybeclosure: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6" fill="#ffa000"/><rect x="3.6" y="6.8" width="8.8" height="2.4" fill="#fff"/></svg>',
     trafficlight: '<svg viewBox="0 0 16 16"><rect x="4.2" y="0.8" width="7.6" height="14.4" rx="2" fill="#222" stroke="#000" stroke-width="0.6"/><circle cx="8" cy="4" r="1.9" fill="#e53935"/><circle cx="8" cy="8" r="1.9" fill="#fbc02d"/><circle cx="8" cy="12" r="1.9" fill="#43a047"/></svg>',
-    laneguidance: '<svg viewBox="0 0 16 16"><rect x=".6" y=".6" width="14.8" height="14.8" rx="2.2" fill="#37474f"/><path d="M5.5 2V14M10.5 2V14" stroke="#fff" stroke-width=".7" stroke-dasharray="1.6 1.4" fill="none"/><path d="M8 2.2L10.4 5.2H8.9V13.6H7.1V5.2H5.6z" fill="#fff"/><path d="M3.1 13.6V9.6Q3.1 8.2 2 8.2" stroke="#fff" stroke-width="1.3" fill="none"/><path d="M.9 8.2L3 6.3V10.1z" fill="#fff"/><path d="M12.9 13.6V9.6Q12.9 8.2 14 8.2" stroke="#fff" stroke-width="1.3" fill="none"/><path d="M15.1 8.2L13 6.3V10.1z" fill="#fff"/></svg>',
+    speedlimit: '<svg viewBox="0 0 16 16"><rect x="2.6" y=".7" width="10.8" height="14.6" rx="1.6" fill="#fff" stroke="#111" stroke-width="1.1"/><rect x="3.5" y="1.6" width="9" height="12.8" rx="1" fill="none" stroke="#111" stroke-width=".5"/><text x="8" y="5" font-family="Arial,sans-serif" font-size="2.35" font-weight="700" text-anchor="middle" fill="#111">SPEED</text><text x="8" y="7.6" font-family="Arial,sans-serif" font-size="2.35" font-weight="700" text-anchor="middle" fill="#111">LIMIT</text><text x="8" y="13" font-family="Arial,sans-serif" font-size="5.6" font-weight="700" text-anchor="middle" fill="#111">30</text></svg>',
+    laneguidance: '<svg viewBox="0 0 16 16"><rect x="2.2" y=".7" width="11.6" height="14.6" rx="1.8" fill="#fff" stroke="#111" stroke-width="1.1"/><rect x="3.1" y="1.6" width="9.8" height="12.8" rx="1.1" fill="none" stroke="#111" stroke-width=".45"/><path d="M5.7 13.4V5.4" stroke="#111" stroke-width="1.6" fill="none"/><path d="M5.7 2.6L8.1 5.9H3.3z" fill="#111"/><path d="M5.7 10.8Q5.7 8.6 8 8.6Q10.5 8.6 10.5 7V6" stroke="#111" stroke-width="1.4" fill="none"/><path d="M10.5 3.6L12.5 6.6H8.5z" fill="#111"/></svg>',
     schoolzone: '<svg viewBox="0 0 16 16"><path d="M8 .9L15 5.4V15.1H1V5.4z" fill="#f7d417" stroke="#2b2b2b" stroke-width="1" stroke-linejoin="round"/><circle cx="5.4" cy="6.2" r="1.05" fill="#111"/><path d="M5.4 7.4L4.5 10.4L3.7 13M5.4 7.4L6.4 10.4L7 13M4.5 8.2L6.6 9" stroke="#111" stroke-width="1" stroke-linecap="round" fill="none"/><circle cx="10.1" cy="5.6" r="1.15" fill="#111"/><path d="M10.1 7L9.4 10.2L8.7 13M10.1 7L11 10.2L11.6 13M8.7 8.2L10.1 8.6L11.6 8" stroke="#111" stroke-width="1.1" stroke-linecap="round" fill="none"/></svg>',
     asked: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6" fill="#7b1fa2"/><text x="8" y="11.7" text-anchor="middle" font-size="10" font-weight="bold" fill="#fff" font-family="Arial,sans-serif">?</text></svg>',
     waiting: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.3" fill="none" stroke="#1e66f5" stroke-width="2.4"/></svg>',
@@ -663,6 +670,7 @@
     { id: 'trafficlight', label: 'Missing traffic light – set automatically from the description; click to clear' },
     { id: 'schoolzone', label: 'School zone – set automatically for school zone reports; click to clear' },
     { id: 'laneguidance', label: 'Lane guidance – set automatically from the description; click to clear' },
+    { id: 'speedlimit', label: 'Speed limit – set automatically from the description; click to clear' },
     { id: 'asked', label: 'I asked a question – waiting on the Wazer' },
     { id: 'waiting', label: 'Looked at it, nothing to do – set automatically after 3 s open; click to clear your other statuses' },
     { id: 'watching', label: 'Another editor is working it – I\'m watching (hides the red X)' },
@@ -808,6 +816,7 @@
       if (flags.includes('schoolzone')) out.push(clearableIcon('schoolzone', 'School zone – click to clear', 'schoolzone'));
       if (flags.includes('trafficlight')) out.push(clearableIcon('trafficlight', 'Missing traffic light – click to clear', 'trafficlight'));
       if (flags.includes('laneguidance')) out.push(clearableIcon('laneguidance', 'Lane guidance – click to clear', 'laneguidance'));
+      if (flags.includes('speedlimit')) out.push(clearableIcon('speedlimit', 'Speed limit – click to clear', 'speedlimit'));
     } else if (auto) {
       out.push(icon(auto.rule.icon, autoTitle(auto)));
     } else {
@@ -818,7 +827,7 @@
         for (const s of STATUSES) {
           if (s.id === 'priority' || s.id === 'dupe') continue;
           if (s.id === 'waiting') { if (circleOn(flags) && !popcorn && !blacklisted) out.push(icon('waiting', SEEN_TITLE)); }
-          else if ((s.id === 'schoolzone' || s.id === 'trafficlight' || s.id === 'laneguidance') && flags.includes(s.id)) out.push(clearableIcon(s.id, ({ schoolzone: 'School zone', trafficlight: 'Missing traffic light', laneguidance: 'Lane guidance' })[s.id] + ' – click to clear', s.id));
+          else if ((s.id === 'schoolzone' || s.id === 'trafficlight' || s.id === 'laneguidance' || s.id === 'speedlimit') && flags.includes(s.id)) out.push(clearableIcon(s.id, ({ schoolzone: 'School zone', trafficlight: 'Missing traffic light', laneguidance: 'Lane guidance', speedlimit: 'Speed limit' })[s.id] + ' – click to clear', s.id));
           else if (flags.includes(s.id)) out.push(icon(s.id, s.label));
           else if (s.id === 'watching' && popcorn) out.push(clearableIcon('watching', POPCORN_AUTO_TITLE + ' (click to dismiss)', 'popcorn'));
         }
@@ -1103,9 +1112,10 @@
   const EDITOR_REPORT = 'edrep';
   const TL_CHECKED = 'tlchk';  // hidden marker: the traffic light check already ran for this report
   const POP_OFF = 'pcoff';     // hidden marker: you dismissed the automatic popcorn on this report (click the popcorn to dismiss or bring it back)
+  const SL_CHECKED = 'slchk';  // hidden marker: the speed limit check already ran for this report
   const LG_CHECKED = 'lgchk';  // hidden marker: the lane guidance check already ran for this report
   const SZ_CHECKED = 'szchk';  // hidden marker: the school zone check already ran for this report (so a flag you cleared stays cleared)
-  const isUrmpMarker = f => f === BL_ON || f === BL_OFF || f === READ_VIS || f === EDITOR_REPORT || f === SZ_CHECKED || f === TL_CHECKED || f === LG_CHECKED || f === POP_OFF || String(f).startsWith(READ_LV);
+  const isUrmpMarker = f => f === BL_ON || f === BL_OFF || f === READ_VIS || f === EDITOR_REPORT || f === SZ_CHECKED || f === TL_CHECKED || f === LG_CHECKED || f === SL_CHECKED || f === POP_OFF || String(f).startsWith(READ_LV);
   const lvOf = v => Math.max(0, ...(v?.flags || []).filter(f => String(f).startsWith(READ_LV)).map(f => Number(String(f).slice(READ_LV.length)) || 0));
   const visOf = v => !!v?.flags?.includes(READ_VIS);
   const markerSig = flags => (flags || []).filter(isUrmpMarker).sort().join(',');
@@ -1119,6 +1129,7 @@
     if (!out.includes(SZ_CHECKED) && o.includes(SZ_CHECKED)) out.push(SZ_CHECKED);
     if (!out.includes(TL_CHECKED) && o.includes(TL_CHECKED)) out.push(TL_CHECKED);
     if (!out.includes(LG_CHECKED) && o.includes(LG_CHECKED)) out.push(LG_CHECKED);
+    if (!out.includes(SL_CHECKED) && o.includes(SL_CHECKED)) out.push(SL_CHECKED);
     if (!out.includes(POP_OFF) && o.includes(POP_OFF)) out.push(POP_OFF);
     const lv = Math.max(lvOf({ flags: w }), lvOf({ flags: o }));
     if (lv > 0) out.push(READ_LV + lv);
@@ -1660,6 +1671,14 @@
       || /\b(?:turn|exit|merge)\s+lanes?\b[^.]{0,40}\b(?:wrong|incorrect|missing|not|isn't|aren't|doesn't|don't)\b/i.test(t)
       || /\blanes?\b[^.]{0,30}\b(?:are|is|were|was)\s+(?:wrong|incorrect|off|backwards|mixed up)\b/i.test(t);
   };
+  // Speed limit: the report is about a posted speed limit being wrong or new (not a speed camera)
+  const speedLimitText = d => {
+    const t = String(d || '').replace(/^[A-Z_]{4,}:\s*/, '').replace(/[’‘]/g, "'");
+    if (/\b(?:camera|enforcement|radar|ticket|red light)\b/i.test(t)) return false;
+    return /\bspeed\s*limits?\b/i.test(t)
+      || /\b(?:posted|wrong|incorrect|new)\s+speed\b/i.test(t)
+      || /\b(?:limit|speed)\b[^.]{0,30}\b\d{2}\s*(?:mph|km\/h|kph)\b/i.test(t);
+  };
   function makeAutoFlag({ flag, marker, label, is }) {
     return {
       flag(items) {
@@ -1694,6 +1713,10 @@
       makeAutoFlag({ flag: 'laneguidance', marker: LG_CHECKED, label: 'Lane guidance', is(description) {
         const d = String(description || '').trim();
         return /LANE/.test(reportCode(d)) || laneGuidanceText(d);
+      } }),
+      makeAutoFlag({ flag: 'speedlimit', marker: SL_CHECKED, label: 'Speed limit', is(description) {
+        const d = String(description || '').trim();
+        return /SPEED_LIMIT/.test(reportCode(d)) || speedLimitText(d);
       } }),
     ],
     // items: [[urId, description], ...]. Saves once per flag type, however many were flagged.
@@ -3163,7 +3186,7 @@
     .urassist .ua-note { width: 100%; box-sizing: border-box; margin-top: 6px; background: #fff9c4; color: #202124; }
     .urassist details.ua-reply > summary { cursor: pointer; font-weight: bold; margin-top: 6px; }
     .ua-flags { margin-right: 3px; cursor: help; }
-    .ua-hdr { display: inline-flex; gap: 2px; align-items: center; margin-left: 6px; vertical-align: middle; }
+    .ua-hdr { display: inline-flex; flex-wrap: wrap; max-width: calc(100% - 6px); gap: 2px; align-items: center; margin-left: 6px; vertical-align: middle; }   /* wraps instead of running off the panel */
     .ua-hdr .ua-btn { width: 22px; height: 22px; padding: 2px; border: 1px solid transparent; border-radius: 5px;
       background: transparent; cursor: pointer; opacity: .28; filter: grayscale(1); }
     .ua-hdr .ua-btn:hover { opacity: .75; filter: none; }
@@ -3184,7 +3207,7 @@
     .ua-hdr .ua-auto { display: inline-flex; width: 18px; height: 18px; cursor: pointer; }
     .ua-hdr .ua-auto .ua-ic { width: 18px; height: 18px; margin: 0; }
     .ua-hdr .ua-btn.auto { border-style: dashed; }
-    .ua-hdr .ua-dupe { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; color: #d32f2f; cursor: pointer; white-space: nowrap; }
+    .ua-hdr .ua-dupe { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; color: #d32f2f; cursor: pointer; white-space: nowrap; margin-left: 4px; }
     .ua-hdr .ua-dupe .ua-ic { width: 14px; height: 14px; }
     .ua-notepop { position: fixed; z-index: 2100; width: 260px; padding: 6px; background: #fff59d;
       border: 1px solid #c8b400; border-radius: 4px; box-shadow: 0 3px 10px rgba(0,0,0,.3); }
@@ -3550,6 +3573,9 @@
     }
  
     await reloadReplies(false);
+    // Keep the replies fresh while WME stays open: every 5 minutes, and when you come back to this tab
+    setInterval(() => { reloadReplies(false); }, 5 * 60e3);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reloadReplies(false); });
     AutoSend.start();
     Dupes.scan();
     setInterval(() => Dupes.scan(), 30000);
