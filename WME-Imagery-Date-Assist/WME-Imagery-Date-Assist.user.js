@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Imagery Date Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.06.09
+// @version      2026.12.06.10
 // @description  Unified recency-and-quality-first overhead imagery timeline for WME using strictly legal sources (WME Google Satellite, WME PNEO, public-domain USGS/USDA NAIP, and open Copernicus Sentinel-2) on a movable bar or thin footer strip. Display only.
 // @author       TxAgBQ
 // @license      MIT
@@ -31,7 +31,7 @@
 
     const SCRIPT_ID = 'wme-imagery-date-assist';
     const SCRIPT_NAME = 'WME Imagery Date Assist';
-    const SCRIPT_VERSION = '2026.12.06.09';
+    const SCRIPT_VERSION = '2026.12.06.10';
     const LAYER_CHECKBOX_NAME = 'Imagery Date Assist';
 
     const USGS_OL_UNIQUE_NAME = '__wme_imagery_date_assist_usgs';
@@ -1193,6 +1193,18 @@
         state.selectedIndex = chooseIndexForMode(merged);
     }
 
+    function makeProviderGridKey(lat, lon) {
+        return `${Number(lat).toFixed(3)},${Number(lon).toFixed(3)}`;
+    }
+
+    function recomputeViewportFromCaches(gridKey, provGridKey) {
+        const googleCur = googleCaptureCache.get(gridKey) || null;
+        const usgsList = state.includeUsgsNaip ? (usgsNaipCache.get(gridKey) || []) : [];
+        const s2List = state.includeSentinel2 ? (sentinel2Cache.get(gridKey) || []) : [];
+        rebuildMergedTimeline(provGridKey, googleCur, usgsList, s2List);
+        applyActiveImagerySelection();
+    }
+
     async function refreshViewportImagery() {
         if (!sdk) return;
         let center, zoom;
@@ -1204,53 +1216,63 @@
         }
         if (!center || typeof center.lon !== 'number' || typeof center.lat !== 'number') return;
 
+        const prevCenter = state.lastCenter;
+        const jumpedFar = prevCenter
+            ? Math.hypot(center.lat - prevCenter.lat, center.lon - prevCenter.lon) > 0.05
+            : false;
+
         state.lastCenter = center;
         state.lastZoom = zoom;
 
         const reqId = `req_${++activeRequestId}`;
         const gridKey = `${center.lat.toFixed(2)},${center.lon.toFixed(2)}`;
-
-        state.loading = true;
-        renderBar();
+        const provGridKey = makeProviderGridKey(center.lat, center.lon);
 
         const effMode = getEffectiveMode();
         if (state.barVisible && effMode !== 'off') {
             emitBus('wme-ida:request-dates', {
                 requestId: reqId,
+                provGridKey,
                 lon: center.lon,
                 lat: center.lat,
                 zoom
             });
         }
 
-        try {
-            const googleCur = await fetchGoogleDefaultCapture(center.lon, center.lat).catch(() => null);
-            if (`req_${activeRequestId}` !== reqId) return;
+        const hasAnyCached = googleCaptureCache.has(gridKey) || usgsNaipCache.has(gridKey) || providerCapturesByGrid.has(provGridKey);
+        if (hasAnyCached || jumpedFar) {
+            recomputeViewportFromCaches(gridKey, provGridKey);
+        }
 
-            const cachedUsgs = state.includeUsgsNaip ? (usgsNaipCache.get(gridKey) || []) : [];
-            const cachedS2 = state.includeSentinel2 ? (sentinel2Cache.get(gridKey) || []) : [];
-            state.loading = false;
-            rebuildMergedTimeline(gridKey, googleCur, cachedUsgs, cachedS2);
-            applyActiveImagerySelection();
+        const tasks = [];
+        const runProgressive = (p) => {
+            const tracked = p.then(() => {
+                if (`req_${activeRequestId}` !== reqId) return;
+                state.loading = false;
+                recomputeViewportFromCaches(gridKey, provGridKey);
+            }).catch(() => {});
+            tasks.push(tracked);
+        };
 
-            if (state.includeUsgsNaip && !usgsNaipCache.has(gridKey)) {
-                fetchUsgsNaipCaptures(center.lon, center.lat).then((usgsList) => {
-                    if (`req_${activeRequestId}` !== reqId) return;
-                    const curS2 = state.includeSentinel2 ? (sentinel2Cache.get(gridKey) || []) : [];
-                    rebuildMergedTimeline(gridKey, googleCur, usgsList, curS2);
-                    applyActiveImagerySelection();
-                }).catch(() => {});
+        if (!googleCaptureCache.has(gridKey)) {
+            runProgressive(fetchGoogleDefaultCapture(center.lon, center.lat));
+        }
+        if (state.includeUsgsNaip && !usgsNaipCache.has(gridKey)) {
+            runProgressive(fetchUsgsNaipCaptures(center.lon, center.lat));
+        }
+        if (state.includeSentinel2 && !sentinel2Cache.has(gridKey)) {
+            runProgressive(fetchSentinel2Captures(center.lon, center.lat));
+        }
+
+        if (tasks.length) {
+            state.loading = !hasAnyCached;
+            renderBar();
+            await Promise.allSettled(tasks);
+            if (`req_${activeRequestId}` === reqId) {
+                state.loading = false;
+                recomputeViewportFromCaches(gridKey, provGridKey);
             }
-
-            if (state.includeSentinel2 && !sentinel2Cache.has(gridKey)) {
-                fetchSentinel2Captures(center.lon, center.lat).then((s2List) => {
-                    if (`req_${activeRequestId}` !== reqId) return;
-                    const curUsgs = state.includeUsgsNaip ? (usgsNaipCache.get(gridKey) || []) : [];
-                    rebuildMergedTimeline(gridKey, googleCur, curUsgs, s2List);
-                    applyActiveImagerySelection();
-                }).catch(() => {});
-            }
-        } catch (_) {
+        } else {
             state.loading = false;
             renderBar();
         }
@@ -2901,7 +2923,7 @@
             ? state.timeline[state.selectedIndex]
             : null;
 
-        // 1. Latest by Source Summary Card (Aerial / ESRI / Bing / PNEO / Google)
+        // 1. Latest by Source Summary Card (USGS / S2 / PNEO / Google)
         const latestByTag = new Map();
         for (const c of state.timeline) {
             const b = getCaptureSourceBadge(c);
@@ -3262,11 +3284,12 @@
             const isNewProvider = !registeredProviders.has(info.providerId);
             registeredProviders.set(info.providerId, info);
             if (isNewProvider && state.lastCenter && state.barVisible && getEffectiveMode() !== 'off') {
-                const gridKey = `${state.lastCenter.lat.toFixed(2)},${state.lastCenter.lon.toFixed(2)}`;
-                const provMap = providerCapturesByGrid.get(gridKey);
+                const provGridKey = makeProviderGridKey(state.lastCenter.lat, state.lastCenter.lon);
+                const provMap = providerCapturesByGrid.get(provGridKey);
                 if (!provMap || !provMap.has(info.providerId)) {
                     emitBus('wme-ida:request-dates', {
                         requestId: `req_${activeRequestId}`,
+                        provGridKey,
                         lon: state.lastCenter.lon,
                         lat: state.lastCenter.lat,
                         zoom: state.lastZoom || 19
@@ -3279,15 +3302,17 @@
             const resp = parseBusDetail(e);
             if (!resp || !resp.providerId || !Array.isArray(resp.captures) || !state.lastCenter) return;
 
-            const gridKey = `${state.lastCenter.lat.toFixed(2)},${state.lastCenter.lon.toFixed(2)}`;
-            if (!providerCapturesByGrid.has(gridKey)) providerCapturesByGrid.set(gridKey, new Map());
-            providerCapturesByGrid.get(gridKey).set(resp.providerId, resp.captures);
+            const curProvGridKey = makeProviderGridKey(state.lastCenter.lat, state.lastCenter.lon);
+            const targetProvKey = resp.provGridKey || curProvGridKey;
+            if (providerCapturesByGrid.size > 250 && !providerCapturesByGrid.has(targetProvKey)) {
+                providerCapturesByGrid.delete(providerCapturesByGrid.keys().next().value);
+            }
+            if (!providerCapturesByGrid.has(targetProvKey)) providerCapturesByGrid.set(targetProvKey, new Map());
+            providerCapturesByGrid.get(targetProvKey).set(resp.providerId, resp.captures);
 
-            const googleCur = googleCaptureCache.get(gridKey) || null;
-            const usgsList = state.includeUsgsNaip ? (usgsNaipCache.get(gridKey) || []) : [];
-            const s2List = state.includeSentinel2 ? (sentinel2Cache.get(gridKey) || []) : [];
-            rebuildMergedTimeline(gridKey, googleCur, usgsList, s2List);
-            applyActiveImagerySelection();
+            if (targetProvKey !== curProvGridKey) return;
+            const gridKey = `${state.lastCenter.lat.toFixed(2)},${state.lastCenter.lon.toFixed(2)}`;
+            recomputeViewportFromCaches(gridKey, curProvGridKey);
         });
     }
 
@@ -3380,7 +3405,7 @@
                 if (moveDebounceTimer) clearTimeout(moveDebounceTimer);
                 moveDebounceTimer = setTimeout(() => {
                     refreshViewportImagery();
-                }, 420);
+                }, 120);
             }
         });
 
