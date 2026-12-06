@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Imagery Date Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.06.10
+// @version      2026.12.06.11
 // @description  Unified recency-and-quality-first overhead imagery timeline for WME using strictly legal sources (WME Google Satellite, WME PNEO, public-domain USGS/USDA NAIP, and open Copernicus Sentinel-2) on a movable bar or thin footer strip. Display only.
 // @author       TxAgBQ
 // @license      MIT
@@ -31,11 +31,12 @@
 
     const SCRIPT_ID = 'wme-imagery-date-assist';
     const SCRIPT_NAME = 'WME Imagery Date Assist';
-    const SCRIPT_VERSION = '2026.12.06.10';
+    const SCRIPT_VERSION = '2026.12.06.11';
     const LAYER_CHECKBOX_NAME = 'Imagery Date Assist';
 
     const USGS_OL_UNIQUE_NAME = '__wme_imagery_date_assist_usgs';
     const S2_OL_UNIQUE_NAME = '__wme_imagery_date_assist_s2';
+    const CUSTOM_OL_UNIQUE_NAME = '__wme_imagery_date_assist_custom';
 
     const SETTINGS_KEY = 'wme_imagery_date_assist_settings_v2';
     const LEGACY_SETTINGS_KEY = 'wme_imagery_date_assist_settings_v1';
@@ -50,10 +51,14 @@
     let sdk = null;
     let usgsOlLayer = null;
     let s2OlLayer = null;
+    let customOlLayer = null;
+    let customOlMaxZoomBuilt = 0;
     let moveDebounceTimer = null;
     let suppressCheckboxEvent = false;
+    let suppressExternalSync = false;
     let activeRequestId = 0;
     let openDropdownCleanup = null;
+    const lastExternalVisByKey = new Map();
 
     // Spatial caches (~1.1km grid cell "lat2,lon2")
     const googleCaptureCache = new Map();
@@ -92,7 +97,14 @@
         collapseWmeAdditionalImagery: true,
         includeUsgsNaip: true,
         includeSentinel2: true,
-        includeSentinelOnTimeline: false
+        includeSentinelOnTimeline: false,
+        passiveExternalLayers: true,
+        activeExternalKey: '',
+        customTileEnabled: false,
+        customTileLabel: '',
+        customTileUrl: '',
+        customTileDateIso: '',
+        customTileMaxZoom: 20
     };
 
     function loadSettings() {
@@ -122,7 +134,14 @@
                 collapseWmeAdditionalImagery: p.collapseWmeAdditionalImagery !== undefined ? Boolean(p.collapseWmeAdditionalImagery) : true,
                 includeUsgsNaip: p.includeUsgsNaip !== undefined ? Boolean(p.includeUsgsNaip) : true,
                 includeSentinel2: p.includeSentinel2 !== undefined ? Boolean(p.includeSentinel2) : true,
-                includeSentinelOnTimeline: Boolean(p.includeSentinelOnTimeline)
+                includeSentinelOnTimeline: Boolean(p.includeSentinelOnTimeline),
+                passiveExternalLayers: p.passiveExternalLayers !== undefined ? Boolean(p.passiveExternalLayers) : true,
+                activeExternalKey: typeof p.activeExternalKey === 'string' ? p.activeExternalKey : '',
+                customTileEnabled: Boolean(p.customTileEnabled),
+                customTileLabel: typeof p.customTileLabel === 'string' ? p.customTileLabel : '',
+                customTileUrl: typeof p.customTileUrl === 'string' ? p.customTileUrl : '',
+                customTileDateIso: typeof p.customTileDateIso === 'string' ? p.customTileDateIso : '',
+                customTileMaxZoom: typeof p.customTileMaxZoom === 'number' ? Math.min(22, Math.max(14, Math.round(p.customTileMaxZoom))) : 20
             };
         } catch (_) {
             return { ...defaultSettings };
@@ -162,7 +181,14 @@
                 collapseWmeAdditionalImagery: state.collapseWmeAdditionalImagery,
                 includeUsgsNaip: state.includeUsgsNaip,
                 includeSentinel2: state.includeSentinel2,
-                includeSentinelOnTimeline: state.includeSentinelOnTimeline
+                includeSentinelOnTimeline: state.includeSentinelOnTimeline,
+                passiveExternalLayers: state.passiveExternalLayers,
+                activeExternalKey: state.activeExternalKey,
+                customTileEnabled: state.customTileEnabled,
+                customTileLabel: state.customTileLabel,
+                customTileUrl: state.customTileUrl,
+                customTileDateIso: state.customTileDateIso,
+                customTileMaxZoom: state.customTileMaxZoom
             }));
         } catch (_) {}
     }
@@ -962,6 +988,279 @@
         if (changed && typeof layer.redraw === 'function') layer.redraw(true);
     }
 
+    // =========================================================================
+    // User-Supplied Custom Tile URL & Passive External Layer Cooperation
+    // =========================================================================
+    function deriveShortTag(rawLabel, fallback = 'EXT') {
+        const cleaned = String(rawLabel || '').replace(/^wme[\s_-]+/i, '').trim();
+        if (!cleaned) return fallback;
+        const words = cleaned.split(/[\s_-]+/).filter(Boolean);
+        if (!words.length) return fallback;
+        if (words[0].length <= 4) return words[0].toUpperCase();
+        if (words.length === 2 && words[1].length <= 3) {
+            return (words[0][0] + words[1]).toUpperCase().slice(0, 4);
+        }
+        if (words.length >= 2) {
+            return words.map((w) => w[0]).join('').toUpperCase().slice(0, 4);
+        }
+        return words[0].slice(0, 4).toUpperCase();
+    }
+
+    function normalizeCustomTileTemplate(raw) {
+        const s = String(raw || '').trim();
+        if (!/^https?:\/\/\S+/i.test(s)) return '';
+        if (/\/(MapServer|ImageServer)\/?$/i.test(s)) {
+            return s.replace(/\/?$/, '/tile/{z}/{y}/{x}');
+        }
+        return s;
+    }
+
+    function getCustomTileBadgeTag() {
+        return deriveShortTag(state.customTileLabel, 'CUST');
+    }
+
+    function getCustomTileDisplayLabel() {
+        return String(state.customTileLabel || '').trim() || 'Custom Tile URL';
+    }
+
+    function hasValidCustomTileLayer() {
+        return Boolean(state.customTileEnabled && normalizeCustomTileTemplate(state.customTileUrl));
+    }
+
+    function getCustomDatedCapture() {
+        if (!hasValidCustomTileLayer()) return null;
+        const d = String(state.customTileDateIso || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+        const ts = isoToUtcMs(d);
+        if (!ts) return null;
+        return {
+            id: `custom-tile:${d}`,
+            providerId: 'custom-tile-url',
+            sourceTag: getCustomTileBadgeTag(),
+            dateIso: d,
+            timestampMs: ts,
+            resolutionM: 0.30,
+            sourceLabel: `${getCustomTileDisplayLabel()} (Custom Tile URL)`,
+            isLatestForProvider: true
+        };
+    }
+
+    function ensureCustomTileLayer() {
+        const olMap = getOLMap();
+        const OL = pageWin.OpenLayers;
+        if (!olMap || !OL || !OL.Layer || !OL.Layer.XYZ) return null;
+
+        const wantMaxZ = Math.min(22, Math.max(14, Number(state.customTileMaxZoom) || 20));
+        if (customOlLayer && customOlMaxZoomBuilt !== wantMaxZ) {
+            try { olMap.removeLayer(customOlLayer); } catch (_) {}
+            customOlLayer = null;
+        }
+
+        if (!customOlLayer) {
+            const existing = (olMap.layers || []).find((l) => l.uniqueName === CUSTOM_OL_UNIQUE_NAME);
+            if (existing && customOlMaxZoomBuilt === wantMaxZ) {
+                customOlLayer = existing;
+            } else {
+                if (existing) {
+                    try { olMap.removeLayer(existing); } catch (_) {}
+                }
+                const fullRes = Array.isArray(olMap.resolutions) ? olMap.resolutions : undefined;
+                const serverRes = fullRes && fullRes.length > (wantMaxZ + 1) ? fullRes.slice(0, wantMaxZ + 1) : undefined;
+                const opts = {
+                    uniqueName: CUSTOM_OL_UNIQUE_NAME,
+                    isBaseLayer: false,
+                    visibility: false,
+                    opacity: state.opacity,
+                    projection: 'EPSG:900913',
+                    transitionEffect: 'resize',
+                    tileWidth: 256,
+                    tileHeight: 256,
+                    zoomOffset: 0,
+                    getURL: function (bounds) {
+                        const tpl = normalizeCustomTileTemplate(state.customTileUrl);
+                        if (!tpl) return '';
+                        const xyz = this.getXYZ(bounds);
+                        const tmsY = (1 << xyz.z) - 1 - xyz.y;
+                        const qk = tileXYToQuadKey(xyz.x, xyz.y, xyz.z);
+                        const sub = ['a', 'b', 'c'][Math.abs(xyz.x + xyz.y) % 3];
+                        return tpl
+                            .replace(/\$\{z\}|\{z\}/gi, String(xyz.z))
+                            .replace(/\$\{x\}|\{x\}/gi, String(xyz.x))
+                            .replace(/\$\{-y\}|\{-y\}|\{tms_y\}/gi, String(tmsY))
+                            .replace(/\$\{y\}|\{y\}/gi, String(xyz.y))
+                            .replace(/\$\{quadkey\}|\{quadkey\}|\{q\}/gi, qk)
+                            .replace(/\$\{s\}|\{s\}/gi, sub);
+                    }
+                };
+                if (fullRes) opts.resolutions = fullRes;
+                if (serverRes) opts.serverResolutions = serverRes;
+
+                customOlLayer = new OL.Layer.XYZ('Custom Tile URL (Date Assist)', [''], pageObj(opts));
+                olMap.addLayer(customOlLayer);
+                customOlMaxZoomBuilt = wantMaxZ;
+            }
+        }
+        positionBelowRoads(olMap, customOlLayer);
+        return customOlLayer;
+    }
+
+    let lastCustomUrlRendered = '';
+    function setCustomTileLayerActive(active) {
+        if (!active || !hasValidCustomTileLayer()) {
+            if (customOlLayer) customOlLayer.setVisibility(false);
+            return;
+        }
+        const layer = ensureCustomTileLayer();
+        if (!layer) return;
+        const tpl = normalizeCustomTileTemplate(state.customTileUrl);
+        const changed = lastCustomUrlRendered !== tpl;
+        lastCustomUrlRendered = tpl;
+        layer.setOpacity(state.opacity);
+        positionBelowRoads(getOLMap(), layer);
+        layer.setVisibility(true);
+        if (changed && typeof layer.redraw === 'function') layer.redraw(true);
+    }
+
+    function isExternalUserscriptRasterLayer(l) {
+        if (!l || l._wmeIdaCompanion || Array.isArray(l.features)) return false;
+        if (typeof l.getVisibility !== 'function' || typeof l.setVisibility !== 'function') return false;
+        if (l.isBaseLayer || typeof l.getEarthEngineUrl === 'function') return false;
+
+        const cls = String(l.CLASS_NAME || '');
+        if (!/^OpenLayers\.Layer\.(XYZ|OSM|WMS|WMTS|TMS|ArcGISCache|ArcGIS93Rest|Grid|TileCache)/i.test(cls)) {
+            return false;
+        }
+
+        const uName = String(l.uniqueName || '');
+        const nm = String(l.name || '');
+        if (uName.startsWith('__wme_imagery_date_assist_')) return false;
+        if ((nm || uName).toLowerCase() === 'map-overlays') return false;
+
+        const nativePat = /^(satellite_imagery|google_maps|livemap|osm|cities|roads|venues|nodes|closures|areas|problems|map_problems|update_requests|gps_points|aerial_imagery|merged_collection_|satellite_(pleiades|pneo|skysat|worldview|geoeye)|super_resolution_sentinel)/i;
+        if (nativePat.test(uName) || nativePat.test(nm)) return false;
+
+        for (const info of registeredProviders.values()) {
+            if (info && info.olUniqueName && info.olUniqueName === uName) return false;
+        }
+        return true;
+    }
+
+    function extractDateIsoFromExternalLayer(l) {
+        const rawUrl = Array.isArray(l.url) ? String(l.url[0] || '') : String(l.url || '');
+        if (!rawUrl) return null;
+        const m = rawUrl.match(/(?:[?&/](?:nmd|date|capture|survey|time)=|\/)((?:19|20)\d{2})[-_]?(\d{2})[-_]?(\d{2})(?:\b|&|$)/i);
+        if (!m) return null;
+        const yyyy = Number(m[1]);
+        const mm = Number(m[2]);
+        const dd = Number(m[3]);
+        if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return null;
+        const iso = `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+        if (iso === '2004-11-15') return null;
+        return iso;
+    }
+
+    function scanExternalTileLayers() {
+        if (!state.passiveExternalLayers) return [];
+        const olMap = getOLMap();
+        if (!olMap || !Array.isArray(olMap.layers)) return [];
+        const out = [];
+        for (const l of olMap.layers) {
+            if (!isExternalUserscriptRasterLayer(l)) continue;
+            const rawName = String(l.name || l.uniqueName || 'External Layer').trim();
+            const cleanLabel = rawName.replace(/^WME\s+/i, '').trim() || rawName;
+            const key = String(l.uniqueName || l.name || l.id);
+            out.push({
+                key,
+                layer: l,
+                rawName,
+                label: cleanLabel,
+                shortTag: deriveShortTag(rawName, 'EXT'),
+                dateIso: extractDateIsoFromExternalLayer(l),
+                visible: Boolean(l.getVisibility())
+            });
+        }
+        return out;
+    }
+
+    function clickMatchingExternalCheckboxIfNeeded(ext, wantChecked) {
+        try {
+            const containers = document.querySelectorAll('.layer-selector-container');
+            for (const c of containers) {
+                const txt = String(c.textContent || '').trim();
+                if (!txt) continue;
+                if (txt === ext.rawName || txt === ext.label || txt.includes(ext.rawName)) {
+                    const chk = c.querySelector('wz-checkbox, input[type="checkbox"]');
+                    if (chk && Boolean(chk.checked) !== Boolean(wantChecked)) {
+                        chk.click();
+                        return true;
+                    }
+                }
+            }
+        } catch (_) {}
+        return false;
+    }
+
+    function setExternalLayersActiveKey(targetKeyOrNull) {
+        const list = scanExternalTileLayers();
+        suppressExternalSync = true;
+        try {
+            for (const ext of list) {
+                const wantVis = Boolean(targetKeyOrNull && ext.key === targetKeyOrNull);
+                if (wantVis) {
+                    const rawUrl = Array.isArray(ext.layer.url) ? String(ext.layer.url[0] || '') : String(ext.layer.url || '');
+                    if (!/^https?:\/\//i.test(rawUrl)) {
+                        clickMatchingExternalCheckboxIfNeeded(ext, true);
+                    }
+                    positionBelowRoads(getOLMap(), ext.layer);
+                    if (typeof ext.layer.setOpacity === 'function') ext.layer.setOpacity(state.opacity);
+                    if (!ext.layer.getVisibility()) ext.layer.setVisibility(true);
+                } else if (ext.layer.getVisibility()) {
+                    ext.layer.setVisibility(false);
+                }
+                lastExternalVisByKey.set(ext.key, Boolean(ext.layer.getVisibility()));
+            }
+        } finally {
+            suppressExternalSync = false;
+        }
+    }
+
+    let lastDetectedExtSignature = '';
+    function syncPassiveExternalLayerChanges() {
+        if (suppressExternalSync) return;
+        const list = scanExternalTileLayers();
+        const sig = list.map((x) => `${x.key}:${x.dateIso || ''}`).join('|');
+
+        for (const ext of list) {
+            const prev = lastExternalVisByKey.get(ext.key);
+            lastExternalVisByKey.set(ext.key, ext.visible);
+            if (prev === undefined) {
+                // On initial startup, if user already had an external basemap visible and IDA wasn't overriding it, adopt or sync cleanly
+                continue;
+            }
+            if (!prev && ext.visible && !(state.mode === 'external-layer' && state.activeExternalKey === ext.key)) {
+                state.mode = 'external-layer';
+                state.activeExternalKey = ext.key;
+                state.isHistoricalPin = false;
+                saveSettings();
+                applyActiveImagerySelection();
+                return;
+            }
+            if (prev && !ext.visible && state.mode === 'external-layer' && state.activeExternalKey === ext.key) {
+                state.mode = 'newest';
+                state.isHistoricalPin = false;
+                state.selectedIndex = chooseIndexForMode(state.timeline);
+                saveSettings();
+                applyActiveImagerySelection();
+                return;
+            }
+        }
+
+        if (sig !== lastDetectedExtSignature) {
+            lastDetectedExtSignature = sig;
+            renderAllUi();
+        }
+    }
+
     function findMapOverlaysLayer() {
         const olMap = getOLMap();
         if (!olMap || !Array.isArray(olMap.layers)) return null;
@@ -1046,6 +1345,8 @@
         if (effMode === 'off') {
             setUsgsLayerCapture(null);
             setSentinel2LayerCapture(null);
+            setCustomTileLayerActive(false);
+            setExternalLayersActiveKey(null);
             emitBus('wme-ida:select-capture', { providerId: null });
             setMapOverlaysExtensionVisible(false);
             setWmeAdditionalImageryVisible(false);
@@ -1057,6 +1358,8 @@
         if (effMode === 'pneo') {
             setUsgsLayerCapture(null);
             setSentinel2LayerCapture(null);
+            setCustomTileLayerActive(false);
+            setExternalLayersActiveKey(null);
             emitBus('wme-ida:select-capture', { providerId: null });
             setMapOverlaysExtensionVisible(false);
             setWmeSatelliteBaseVisible(true);
@@ -1067,6 +1370,8 @@
 
         if (effMode === 'sentinel-s2') {
             setUsgsLayerCapture(null);
+            setCustomTileLayerActive(false);
+            setExternalLayersActiveKey(null);
             emitBus('wme-ida:select-capture', { providerId: null });
             setMapOverlaysExtensionVisible(false);
             setWmeAdditionalImageryVisible(false);
@@ -1079,10 +1384,52 @@
             return;
         }
 
+        if (effMode === 'custom-url') {
+            if (!hasValidCustomTileLayer()) {
+                state.mode = 'newest';
+                saveSettings();
+                applyActiveImagerySelection();
+                return;
+            }
+            setUsgsLayerCapture(null);
+            setSentinel2LayerCapture(null);
+            setExternalLayersActiveKey(null);
+            emitBus('wme-ida:select-capture', { providerId: null });
+            setMapOverlaysExtensionVisible(false);
+            setWmeAdditionalImageryVisible(false);
+            setWmeSatelliteBaseVisible(true);
+            setCustomTileLayerActive(true);
+            renderAllUi();
+            return;
+        }
+
+        if (effMode === 'external-layer') {
+            const extList = scanExternalTileLayers();
+            const chosenExt = extList.find((x) => x.key === state.activeExternalKey) || extList[0] || null;
+            if (!chosenExt) {
+                state.mode = 'newest';
+                saveSettings();
+                applyActiveImagerySelection();
+                return;
+            }
+            state.activeExternalKey = chosenExt.key;
+            setUsgsLayerCapture(null);
+            setSentinel2LayerCapture(null);
+            setCustomTileLayerActive(false);
+            emitBus('wme-ida:select-capture', { providerId: null });
+            setMapOverlaysExtensionVisible(false);
+            setWmeAdditionalImageryVisible(false);
+            setWmeSatelliteBaseVisible(true);
+            setExternalLayersActiveKey(chosenExt.key);
+            renderAllUi();
+            return;
+        }
+
         // Dated Modes: 'newest' | 'sharpest' (with optional historical pin from slider/stepper)
         setMapOverlaysExtensionVisible(false);
         setWmeAdditionalImageryVisible(false);
         setWmeSatelliteBaseVisible(true);
+        setExternalLayersActiveKey(null);
 
         const cap = (state.selectedIndex >= 0 && state.selectedIndex < state.timeline.length)
             ? state.timeline[state.selectedIndex]
@@ -1091,18 +1438,27 @@
         if (!cap || cap.providerId === 'wme-google-default') {
             setUsgsLayerCapture(null);
             setSentinel2LayerCapture(null);
+            setCustomTileLayerActive(false);
             emitBus('wme-ida:select-capture', { providerId: null });
         } else if (cap.providerId === 'usgs-naip') {
             setSentinel2LayerCapture(null);
+            setCustomTileLayerActive(false);
             emitBus('wme-ida:select-capture', { providerId: null });
             setUsgsLayerCapture(cap);
         } else if (cap.providerId === 'copernicus-s2') {
             setUsgsLayerCapture(null);
+            setCustomTileLayerActive(false);
             emitBus('wme-ida:select-capture', { providerId: null });
             setSentinel2LayerCapture(cap);
+        } else if (cap.providerId === 'custom-tile-url') {
+            setUsgsLayerCapture(null);
+            setSentinel2LayerCapture(null);
+            emitBus('wme-ida:select-capture', { providerId: null });
+            setCustomTileLayerActive(true);
         } else {
             setUsgsLayerCapture(null);
             setSentinel2LayerCapture(null);
+            setCustomTileLayerActive(false);
             emitBus('wme-ida:select-capture', {
                 providerId: cap.providerId,
                 captureId: cap.id,
@@ -1180,6 +1536,8 @@
             for (const s2 of (s2List || [])) consider(s2);
         }
         if (googleCur) consider(googleCur);
+        const customCap = getCustomDatedCapture();
+        if (customCap) consider(customCap);
 
         const provMap = providerCapturesByGrid.get(gridKey);
         if (provMap) {
@@ -2434,9 +2792,45 @@
         }
     }
 
+    function getDynamicModeEntries() {
+        const list = [];
+        for (const def of MODE_DEFINITIONS) {
+            if (def.requiresExtension && !state.mapOverlaysDetected) continue;
+            list.push({ ...def, isActive: state.mode === def.value && !state.isHistoricalPin });
+        }
+
+        const insertBeforeOff = (entry) => {
+            const offIdx = list.findIndex((d) => d.value === 'off');
+            if (offIdx >= 0) list.splice(offIdx, 0, entry);
+            else list.push(entry);
+        };
+
+        if (hasValidCustomTileLayer()) {
+            const lbl = getCustomTileDisplayLabel();
+            insertBeforeOff({
+                value: 'custom-url',
+                shortLabel: `Custom: ${lbl.slice(0, 10)}`,
+                title: `Displays your local Custom Tile URL layer (${lbl}). Shortcut: Alt+X.`,
+                isActive: state.mode === 'custom-url'
+            });
+        }
+
+        for (const ext of scanExternalTileLayers()) {
+            insertBeforeOff({
+                value: 'external-layer',
+                extKey: ext.key,
+                shortLabel: `Ext: ${ext.label.slice(0, 11)}`,
+                title: `Displays passively detected external script layer "${ext.label}"${ext.dateIso ? ` (URL date ${ext.dateIso})` : ''}. Shortcut: Alt+X.`,
+                isActive: state.mode === 'external-layer' && (state.activeExternalKey === ext.key || !state.activeExternalKey)
+            });
+        }
+        return list;
+    }
+
     function buildModeDropdown(isStrip) {
         const wrap = el('div', { className: 'wida-mode-wrap' });
-        const curDef = MODE_DEFINITIONS.find((d) => d.value === state.mode) || MODE_DEFINITIONS[0];
+        const entries = getDynamicModeEntries();
+        const curDef = entries.find((d) => d.isActive) || entries.find((d) => d.value === state.mode) || entries[0];
         const btnLabel = (state.isHistoricalPin && (state.mode === 'newest' || state.mode === 'sharpest'))
             ? '\u23F1 History Pin'
             : curDef.shortLabel;
@@ -2464,9 +2858,8 @@
             const flipRight = rect.left + 285 > window.innerWidth - 8 && rect.right - 285 >= 8;
             const menu = el('div', { className: `wida-mode-menu ${openUp ? 'open-up' : 'open-down'}${flipRight ? ' flip-right' : ''}` });
 
-            for (const def of MODE_DEFINITIONS) {
-                if (def.requiresExtension && !state.mapOverlaysDetected) continue;
-                const isAct = state.mode === def.value && !state.isHistoricalPin;
+            for (const def of getDynamicModeEntries()) {
+                const isAct = Boolean(def.isActive);
                 const opt = el('div', {
                     className: `wida-mode-opt ${isAct ? 'active' : ''}`,
                     title: def.title,
@@ -2474,6 +2867,7 @@
                         ev.stopPropagation();
                         closeOpenDropdown();
                         state.mode = def.value;
+                        if (def.extKey) state.activeExternalKey = def.extKey;
                         state.isHistoricalPin = false;
                         state.pinnedDateIso = null;
                         state.selectedIndex = chooseIndexForMode(state.timeline);
@@ -2506,11 +2900,18 @@
     function getShortSourceAbbrev(cap, modeVal) {
         if (modeVal === 'pneo') return 'PNEO';
         if (modeVal === 'sentinel-s2') return 'S2';
+        if (modeVal === 'custom-url') return getCustomTileBadgeTag();
+        if (modeVal === 'external-layer') {
+            const exts = scanExternalTileLayers();
+            const ex = exts.find((x) => x.key === state.activeExternalKey) || exts[0];
+            return ex ? ex.shortTag : 'EXT';
+        }
         if (modeVal === 'off') return 'GOOG';
         if (!cap) return '...';
         if (cap.providerId === 'wme-google-default' || cap.sourceTag === 'Google') return 'GOOG';
         if (cap.providerId === 'usgs-naip' || cap.sourceTag === 'USGS') return 'USGS';
         if (cap.providerId === 'copernicus-s2' || cap.sourceTag === 'S2') return 'S2';
+        if (cap.providerId === 'custom-tile-url') return getCustomTileBadgeTag();
         return String(cap.sourceTag || 'AER').slice(0, 4);
     }
 
@@ -2620,6 +3021,35 @@
                 headline = state.loading ? 'Loading...' : 'Copernicus';
                 resText = '10m';
                 age = { short: 'Weekly', full: 'Copernicus Sentinel-2 10m open legal imagery', tier: 'fresh' };
+            }
+        } else if (state.mode === 'custom-url') {
+            const lbl = getCustomTileDisplayLabel();
+            if (state.customTileDateIso) {
+                headline = formatFixedPlainDate(state.customTileDateIso);
+                resText = 'Cust';
+                age = formatCompactAge(state.customTileDateIso);
+                detailTip = `${state.customTileDateIso} \u00B7 ${lbl} (Custom Tile URL, ${age.full})`;
+            } else {
+                headline = lbl.slice(0, 12);
+                resText = 'URL';
+                age = { short: 'Local', full: `${lbl} (Custom Tile URL)`, tier: 'neutral' };
+                detailTip = `${lbl} \u2014 Custom Tile URL active`;
+            }
+        } else if (state.mode === 'external-layer') {
+            const exts = scanExternalTileLayers();
+            const ext = exts.find((x) => x.key === state.activeExternalKey) || exts[0] || null;
+            if (ext && ext.dateIso) {
+                headline = formatFixedPlainDate(ext.dateIso);
+                resText = 'Ext';
+                age = formatCompactAge(ext.dateIso);
+                detailTip = `${ext.label} \u00B7 URL date ${ext.dateIso} (${age.full})`;
+            } else if (ext) {
+                headline = ext.label.slice(0, 12);
+                resText = 'Ext';
+                age = { short: 'Active', full: `External script layer: ${ext.label}`, tier: 'neutral' };
+                detailTip = `External script layer active: ${ext.label}`;
+            } else {
+                headline = 'External';
             }
         } else if (state.mode === 'map-overlays') {
             headline = 'Overlays';
@@ -2779,6 +3209,12 @@
                 saveSettings();
                 if (usgsOlLayer && usgsOlLayer.getVisibility()) usgsOlLayer.setOpacity(state.opacity);
                 if (s2OlLayer && s2OlLayer.getVisibility()) s2OlLayer.setOpacity(state.opacity);
+                if (customOlLayer && customOlLayer.getVisibility()) customOlLayer.setOpacity(state.opacity);
+                if (state.mode === 'external-layer') {
+                    for (const ext of scanExternalTileLayers()) {
+                        if (ext.visible && typeof ext.layer.setOpacity === 'function') ext.layer.setOpacity(state.opacity);
+                    }
+                }
                 const cap = state.timeline[state.selectedIndex];
                 if (cap && cap.providerId !== 'usgs-naip' && cap.providerId !== 'copernicus-s2') {
                     emitBus('wme-ida:set-opacity', { providerId: cap.providerId, opacity: state.opacity });
@@ -2884,6 +3320,16 @@
         sideUi.usgsToggle.checked = state.includeUsgsNaip;
         sideUi.s2Toggle.checked = state.includeSentinel2;
         sideUi.s2TimelineToggle.checked = state.includeSentinelOnTimeline;
+        if (sideUi.passiveExtToggle) sideUi.passiveExtToggle.checked = state.passiveExternalLayers;
+        if (sideUi.customEnableToggle) sideUi.customEnableToggle.checked = state.customTileEnabled;
+        if (sideUi.extDetectedStatus) {
+            const exts = scanExternalTileLayers();
+            sideUi.extDetectedStatus.textContent = !state.passiveExternalLayers
+                ? 'Passive detection turned off.'
+                : (exts.length
+                    ? `Detected (${exts.length}): ${exts.map((x) => x.label).join(', ')}`
+                    : 'No external basemap script layer detected yet.');
+        }
     }
 
     function getCaptureSourceBadge(c) {
@@ -3016,6 +3462,44 @@
             );
         }
 
+        // Passively detected external basemap layers + undated Custom Tile URL rows
+        for (const ext of scanExternalTileLayers()) {
+            const isExtAct = effMode === 'external-layer' && (state.activeExternalKey === ext.key || !state.activeExternalKey);
+            const rightTxt = ext.dateIso
+                ? `${formatFixedPlainDate(ext.dateIso)} \u00B7 External script`
+                : `${ext.label} (External script)`;
+            addSummaryRow(
+                { text: ext.shortTag, bg: '#ede7f6', fg: '#4527a0' },
+                rightTxt,
+                isExtAct,
+                `Click to view external script layer: ${ext.label} (Alt+X)`,
+                () => {
+                    if (state.displayStyle === 'simple-toggle') state.displayStyle = 'full';
+                    state.mode = 'external-layer';
+                    state.activeExternalKey = ext.key;
+                    state.isHistoricalPin = false;
+                    saveSettings();
+                    applyActiveImagerySelection();
+                }
+            );
+        }
+
+        if (hasValidCustomTileLayer() && !getCustomDatedCapture()) {
+            addSummaryRow(
+                { text: getCustomTileBadgeTag(), bg: '#e0f2f1', fg: '#00695c' },
+                `${getCustomTileDisplayLabel()} (Custom URL)`,
+                effMode === 'custom-url',
+                `Click to view your Custom Tile URL layer (Alt+X)`,
+                () => {
+                    if (state.displayStyle === 'simple-toggle') state.displayStyle = 'full';
+                    state.mode = 'custom-url';
+                    state.isHistoricalPin = false;
+                    saveSettings();
+                    applyActiveImagerySelection();
+                }
+            );
+        }
+
         // PNEO row
         addSummaryRow(
             getCaptureSourceBadge({ sourceTag: 'PNEO' }),
@@ -3136,6 +3620,36 @@
         sideUi.usgsToggle = el('input', { type: 'checkbox' });
         sideUi.s2Toggle = el('input', { type: 'checkbox' });
         sideUi.s2TimelineToggle = el('input', { type: 'checkbox' });
+        sideUi.passiveExtToggle = el('input', { type: 'checkbox' });
+        sideUi.extDetectedStatus = el('div', { style: { fontSize: '10.5px', color: '#5f6368', margin: '-2px 0 6px 20px' } });
+        sideUi.customEnableToggle = el('input', { type: 'checkbox' });
+        sideUi.customLabelInp = el('input', {
+            type: 'text',
+            placeholder: 'Badge/Name (e.g. County GIS)',
+            value: state.customTileLabel,
+            style: { flex: '1 1 55%', minWidth: '0', padding: '4px 6px', borderRadius: '5px', border: '1px solid #bdc1c6', fontSize: '11px' }
+        });
+        sideUi.customDateInp = el('input', {
+            type: 'date',
+            title: 'Optional capture date (adds your custom layer to Auto: Newest and the timeline slider)',
+            value: state.customTileDateIso,
+            style: { flex: '1 1 42%', minWidth: '0', padding: '3px 5px', borderRadius: '5px', border: '1px solid #bdc1c6', fontSize: '11px' }
+        });
+        sideUi.customUrlInp = el('input', {
+            type: 'url',
+            placeholder: 'https://.../MapServer/tile/{z}/{y}/{x} or {z}/{x}/{y}',
+            value: state.customTileUrl,
+            style: { width: '100%', boxSizing: 'border-box', padding: '4px 6px', borderRadius: '5px', border: '1px solid #bdc1c6', fontSize: '11px', marginTop: '4px' }
+        });
+        sideUi.customMaxZInp = el('input', {
+            type: 'number',
+            min: '14',
+            max: '22',
+            value: String(state.customTileMaxZoom || 20),
+            title: 'Max native zoom of the tile server (overzooms smoothly past this)',
+            style: { width: '48px', padding: '3px 5px', borderRadius: '5px', border: '1px solid #bdc1c6', fontSize: '11px' }
+        });
+        sideUi.customStatus = el('div', { style: { fontSize: '10.5px', color: '#137333', marginTop: '3px' } });
         sideUi.sourceSummaryWrap = el('div', { style: { marginBottom: '10px' } });
         sideUi.listWrap = el('div', { style: { maxHeight: '260px', overflowY: 'auto', marginTop: '4px' } });
 
@@ -3198,6 +3712,75 @@
                     makeChk(sideUi.usgsToggle, 'USGS/USDA NAIP public-domain aerials (60cm)', '100% U.S. public-domain orthoimagery — often years newer than satellite in rural counties'),
                     makeChk(sideUi.s2Toggle, 'Copernicus Sentinel-2 weekly cloud-free passes (10m)', '100% open legal EU Copernicus license — flown every 3-5 days to spot major new corridors'),
                     makeChk(sideUi.s2TimelineToggle, 'Include 10m Sentinel-2 on Auto: Newest slider', 'Off by default so Auto: Newest stays sharp at street zoom; click S2 below anytime to view'),
+                    el('details', {
+                        open: Boolean(state.customTileUrl),
+                        style: { borderTop: '1px solid #eceff1', marginTop: '8px', paddingTop: '6px' }
+                    },
+                        el('summary', {
+                            style: { fontWeight: '700', fontSize: '11px', color: '#3c4043', cursor: 'pointer', marginBottom: '5px' },
+                            textContent: 'External Scripts & Custom Tile URL (Local)'
+                        }),
+                        makeChk(sideUi.passiveExtToggle, 'Detect external basemap scripts automatically', 'Passively detects raster tile layers mounted by other installed userscripts so you can toggle them from the bar or Alt+X'),
+                        sideUi.extDetectedStatus,
+                        makeChk(sideUi.customEnableToggle, 'Enable Custom XYZ / ArcGIS Tile URL', 'Stored only in your own browser; supports {z}/{x}/{y}, {-y}, {quadkey}, or .../MapServer'),
+                        el('div', { style: { display: 'flex', gap: '4px' } }, sideUi.customLabelInp, sideUi.customDateInp),
+                        sideUi.customUrlInp,
+                        el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '5px', marginTop: '5px' } },
+                            el('label', { style: { fontSize: '10.5px', color: '#5f6368', display: 'inline-flex', alignItems: 'center', gap: '4px' } }, 'Max Z:', sideUi.customMaxZInp),
+                            el('div', { style: { display: 'inline-flex', gap: '4px' } },
+                                el('button', {
+                                    type: 'button',
+                                    textContent: 'Save & View',
+                                    style: { padding: '3px 8px', borderRadius: '5px', border: '1px solid #1a73e8', background: '#e8f0fe', color: '#174ea6', fontSize: '11px', fontWeight: '600', cursor: 'pointer' },
+                                    onclick: () => {
+                                        const norm = normalizeCustomTileTemplate(sideUi.customUrlInp.value);
+                                        if (!norm) {
+                                            sideUi.customStatus.style.color = '#c5221f';
+                                            sideUi.customStatus.textContent = 'Enter an https:// tile URL ({z}/{x}/{y} or .../MapServer).';
+                                            return;
+                                        }
+                                        state.customTileLabel = sideUi.customLabelInp.value.trim();
+                                        state.customTileUrl = sideUi.customUrlInp.value.trim();
+                                        state.customTileDateIso = sideUi.customDateInp.value.trim();
+                                        state.customTileMaxZoom = Math.min(22, Math.max(14, Number(sideUi.customMaxZInp.value) || 20));
+                                        state.customTileEnabled = true;
+                                        sideUi.customEnableToggle.checked = true;
+                                        if (!state.customTileDateIso) {
+                                            state.mode = 'custom-url';
+                                            state.isHistoricalPin = false;
+                                        }
+                                        saveSettings();
+                                        sideUi.customStatus.style.color = '#137333';
+                                        sideUi.customStatus.textContent = 'Saved locally in your browser.';
+                                        refreshViewportImagery();
+                                        applyActiveImagerySelection();
+                                    }
+                                }),
+                                el('button', {
+                                    type: 'button',
+                                    textContent: 'Clear',
+                                    style: { padding: '3px 7px', borderRadius: '5px', border: '1px solid #dadce0', background: '#f8f9fa', color: '#3c4043', fontSize: '11px', cursor: 'pointer' },
+                                    onclick: () => {
+                                        state.customTileEnabled = false;
+                                        state.customTileLabel = '';
+                                        state.customTileUrl = '';
+                                        state.customTileDateIso = '';
+                                        sideUi.customLabelInp.value = '';
+                                        sideUi.customUrlInp.value = '';
+                                        sideUi.customDateInp.value = '';
+                                        sideUi.customEnableToggle.checked = false;
+                                        if (state.mode === 'custom-url') state.mode = 'newest';
+                                        saveSettings();
+                                        setCustomTileLayerActive(false);
+                                        sideUi.customStatus.textContent = '';
+                                        refreshViewportImagery();
+                                        applyActiveImagerySelection();
+                                    }
+                                })
+                            )
+                        ),
+                        sideUi.customStatus
+                    ),
                     resetPosBtn
                 ),
                 el('div', { style: { fontWeight: '700', marginBottom: '4px' }, textContent: 'Latest by Source (at Map Center)' }),
@@ -3268,6 +3851,26 @@
             state.includeSentinelOnTimeline = sideUi.s2TimelineToggle.checked;
             saveSettings();
             refreshViewportImagery();
+        });
+
+        sideUi.passiveExtToggle.addEventListener('change', () => {
+            state.passiveExternalLayers = sideUi.passiveExtToggle.checked;
+            if (!state.passiveExternalLayers && state.mode === 'external-layer') {
+                state.mode = 'newest';
+            }
+            saveSettings();
+            applyActiveImagerySelection();
+        });
+
+        sideUi.customEnableToggle.addEventListener('change', () => {
+            state.customTileEnabled = sideUi.customEnableToggle.checked;
+            if (!state.customTileEnabled) {
+                setCustomTileLayerActive(false);
+                if (state.mode === 'custom-url') state.mode = 'newest';
+            }
+            saveSettings();
+            refreshViewportImagery();
+            applyActiveImagerySelection();
         });
 
         syncSidebarOptionsForm();
@@ -3341,6 +3944,29 @@
                 state.mode = 'newest';
                 state.isHistoricalPin = false;
                 state.selectedIndex = chooseIndexForMode(state.timeline);
+                saveSettings();
+                applyActiveImagerySelection();
+            }
+        );
+        await tryAdd(
+            'wme-ida-toggle-custom-external',
+            'Toggle Custom Tile URL or detected external basemap layer',
+            'A+X',
+            () => {
+                if (state.mode === 'custom-url' || state.mode === 'external-layer') {
+                    state.mode = 'newest';
+                    state.isHistoricalPin = false;
+                    state.selectedIndex = chooseIndexForMode(state.timeline);
+                } else if (hasValidCustomTileLayer()) {
+                    state.mode = 'custom-url';
+                    state.isHistoricalPin = false;
+                } else {
+                    const exts = scanExternalTileLayers();
+                    if (!exts.length) return;
+                    state.mode = 'external-layer';
+                    state.activeExternalKey = exts[0].key;
+                    state.isHistoricalPin = false;
+                }
                 saveSettings();
                 applyActiveImagerySelection();
             }
@@ -3420,6 +4046,7 @@
         setInterval(() => {
             syncWmeLayerSwitcherCollapsible();
             syncFooterAndRightDock();
+            syncPassiveExternalLayerChanges();
             if (state.placement === 'footer-strip' && (!ui.stripHost || !document.body.contains(ui.stripHost))) {
                 renderBar();
             }
