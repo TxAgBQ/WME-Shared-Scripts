@@ -22,4 +22,5 @@ Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net
 
 ## Changelog
 
+- **2026.12.06.07**: Added a compact fixed-width source abbreviation badge (`ESRI`, `Bing`, `GOOG`, `PNEO`, etc.) directly on the imagery bar and simple toggle.
 - **2026.12.06.06**: Greasy Fork header links (`@homepageURL`, `@supportURL`, `@updateURL`, `@downloadURL`) and initial shared release.

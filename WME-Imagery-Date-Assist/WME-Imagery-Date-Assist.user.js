@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Imagery Date Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.06.06
+// @version      2026.12.06.07
 // @description  Unified recency-and-quality-first overhead imagery timeline for WME. Merges dated captures (Esri + Wayback, Bing Aerial, WME Google Satellite, and companion 7cm aerial layers) onto a movable bar or thin footer strip. Display only: WME map data is never edited.
 // @author       TxAgBQ
 // @license      MIT
@@ -35,7 +35,7 @@
 
     const SCRIPT_ID = 'wme-imagery-date-assist';
     const SCRIPT_NAME = 'WME Imagery Date Assist';
-    const SCRIPT_VERSION = '2026.12.06.06';
+    const SCRIPT_VERSION = '2026.12.06.07';
     const LAYER_CHECKBOX_NAME = 'Imagery Date Assist';
 
     const ESRI_OL_UNIQUE_NAME = '__wme_imagery_date_assist_esri';
@@ -1978,7 +1978,46 @@
             color: #111111;
         }
 
-        /* Fixed-Width Quality + Age Slot */
+        /* Fixed-Width Source Abbrev Slot + Quality & Age Slot */
+        .wida-src-slot {
+            width: 38px;
+            min-width: 38px;
+            max-width: 38px;
+            flex: 0 0 38px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .wida-strip .wida-src-slot {
+            width: 35px;
+            min-width: 35px;
+            max-width: 35px;
+            flex: 0 0 35px;
+        }
+        .wida-src-badge {
+            width: 100%;
+            text-align: center;
+            padding: 1px 3px;
+            border-radius: 5px;
+            border: 1px solid #dadce0;
+            background: #f1f3f4;
+            color: #202124;
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.1px;
+            line-height: 1.35;
+            box-sizing: border-box;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .wida-strip .wida-src-badge {
+            padding: 0 3px;
+            font-size: 9.5px;
+            border-radius: 4px;
+            border: 1px solid #c4c8cc;
+            background: rgba(0, 0, 0, 0.06);
+            color: #111111;
+        }
         .wida-meta-slot {
             width: 98px;
             min-width: 98px;
@@ -2134,10 +2173,10 @@
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            gap: 6px;
-            width: 118px;
-            min-width: 118px;
-            max-width: 118px;
+            gap: 5px;
+            width: 152px;
+            min-width: 152px;
+            max-width: 152px;
             height: 24px;
             border-radius: 12px;
             border: 1px solid #dadce0;
@@ -2151,11 +2190,23 @@
             box-sizing: border-box;
             transition: box-shadow 0.08s, transform 0.08s;
         }
+        .wida-simple-src {
+            font-size: 9.5px;
+            font-weight: 700;
+            padding: 0 4px;
+            border-radius: 4px;
+            background: rgba(0, 0, 0, 0.07);
+            color: inherit;
+            line-height: 1.4;
+        }
         .wida-simple-btn:active {
             box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.35);
             transform: translateY(1px);
         }
         .wida-strip .wida-simple-btn {
+            width: 144px;
+            min-width: 144px;
+            max-width: 144px;
             height: 18px;
             font-size: 11px;
             border-radius: 9px;
@@ -2435,6 +2486,17 @@
         return wrap;
     }
 
+    function getShortSourceAbbrev(cap, modeVal) {
+        if (modeVal === 'pneo') return 'PNEO';
+        if (modeVal === 'map-overlays') return 'OVLY';
+        if (modeVal === 'off') return 'GOOG';
+        if (!cap) return '...';
+        if (cap.providerId === 'wme-google-default' || cap.sourceTag === 'Google') return 'GOOG';
+        if (cap.providerId === 'esri-builtin' || cap.sourceTag === 'ESRI') return 'ESRI';
+        if (cap.providerId === 'bing-builtin' || cap.sourceTag === 'Bing') return 'Bing';
+        return String(cap.sourceTag || 'AER').slice(0, 4);
+    }
+
     function buildBarContents(isStrip) {
         const frag = document.createDocumentFragment();
         const activeCap = (state.selectedIndex >= 0 && state.selectedIndex < state.timeline.length)
@@ -2460,6 +2522,9 @@
             const newestCap = state.timeline.length ? state.timeline[state.timeline.length - 1] : null;
             const curGridKey = state.lastCenter ? `${state.lastCenter.lat.toFixed(2)},${state.lastCenter.lon.toFixed(2)}` : '';
             const googleDefaultCap = curGridKey ? googleCaptureCache.get(curGridKey) : null;
+            const simpleSrc = state.simpleToggleActive
+                ? getShortSourceAbbrev(newestCap, 'newest')
+                : 'GOOG';
             const dateStr = state.simpleToggleActive
                 ? (newestCap ? formatFixedPlainDate(newestCap.dateIso) : (state.loading ? 'Loading...' : 'No Date'))
                 : (googleDefaultCap ? formatFixedPlainDate(googleDefaultCap.dateIso) : 'WME Default');
@@ -2478,6 +2543,7 @@
                 }
             },
                 el('span', { className: 'wida-simple-dot' }),
+                el('span', { className: 'wida-simple-src', textContent: simpleSrc }),
                 el('span', { textContent: dateStr })
             );
             frag.appendChild(toggleBtn);
@@ -2577,6 +2643,13 @@
             })
         );
         frag.appendChild(stepper);
+
+        const srcAbbrev = getShortSourceAbbrev(activeCap, state.mode);
+        const srcSlot = el('div', {
+            className: 'wida-src-slot',
+            title: detailTip || `Active imagery source: ${srcAbbrev}`
+        }, el('span', { className: 'wida-src-badge', textContent: srcAbbrev }));
+        frag.appendChild(srcSlot);
 
         const metaSlot = el('div', { className: 'wida-meta-slot', title: detailTip },
             resText ? el('span', { className: `wida-pill ${resCls}`, textContent: resText }) : null,
