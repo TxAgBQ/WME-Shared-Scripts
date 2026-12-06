@@ -20,10 +20,3 @@ Unified, recency-and-quality-first overhead imagery timeline controller for the 
 ## Install
 
 Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net/), then install from [Greasy Fork](https://greasyfork.org/en/scripts/609422-wme-imagery-date-assist).
-
-## Changelog
-
-- **2026.12.06.09**: Restricted shared build strictly to legal/public-domain/WME-native sources (`WME Google`, `WME PNEO`, `USGS/USDA NAIP`, and open `Copernicus Sentinel-2` weekly cloud-free passes + `browser.dataspace.copernicus.eu` Mosaic button); removed commercial Esri and Bing layers.
-- **2026.12.06.08**: Added non-blocking U.S. public-domain **USGS/USDA NAIP** aerial dates and tiles (`USGS` badge).
-- **2026.12.06.07**: Added compact fixed-width source abbreviation badge directly on the imagery bar.
-- **2026.12.06.06**: Initial shared release.
