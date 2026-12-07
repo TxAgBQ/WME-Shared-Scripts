@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Imagery Date Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.07.01
+// @version      2026.12.07.02
 // @description  Unified recency-and-quality-first overhead imagery timeline for WME using strictly legal sources (WME Google Satellite, WME PNEO, public-domain USGS/USDA NAIP, and open Copernicus Sentinel-2) on a movable bar or thin footer strip. Display only.
 // @author       TxAgBQ
 // @license      MIT
@@ -31,7 +31,7 @@
 
     const SCRIPT_ID = 'wme-imagery-date-assist';
     const SCRIPT_NAME = 'WME Imagery Date Assist';
-    const SCRIPT_VERSION = '2026.12.07.01';
+    const SCRIPT_VERSION = '2026.12.07.02';
     const LAYER_CHECKBOX_NAME = 'Imagery Date Assist';
 
     const USGS_OL_UNIQUE_NAME = '__wme_imagery_date_assist_usgs';
@@ -66,7 +66,9 @@
     const usgsMosaicPromiseByYear = new Map();
     const sentinel2Cache = new Map();
     const providerCapturesByGrid = new Map(); // gridKey -> Map(providerId -> Capture[])
+    const lastKnownProviderCaptures = new Map(); // providerId -> { lat, lon, captures }
     const registeredProviders = new Map();    // providerId -> metadata
+    let lastAppliedLayerKey = '';
 
     let geTmRootPromise = null;
     const gePacketCache = new Map();
@@ -155,6 +157,9 @@
         isHistoricalPin: false,// True when user manually scrubbed/stepped away from auto selection
         pinnedDateIso: null,   // Target date kept when panning while historical date is pinned
         sidebarSettingsOpen: false,
+        overrideProviderId: '',
+        lastEvaluatedGridKey: '',
+        lastEvaluatedProvKey: '',
         loading: false,
         mapOverlaysDetected: false,
         lastCenter: null,
@@ -1388,7 +1393,9 @@
     // =========================================================================
     function getEffectiveMode() {
         if (state.displayStyle === 'simple-toggle') {
-            return state.simpleToggleActive ? 'newest' : 'off';
+            if (!state.simpleToggleActive) return 'off';
+            if (state.mode === 'provider-override') return 'provider-override';
+            return 'newest';
         }
         return state.mode;
     }
@@ -1397,45 +1404,79 @@
         state.mapOverlaysDetected = Boolean(state.passiveExternalLayers && (findMapOverlaysLayer() || document.getElementById('waze-map-overlay')));
         const effMode = getEffectiveMode();
 
+        if (effMode === 'provider-override') {
+            const prov = registeredProviders.get(state.overrideProviderId);
+            if (!prov || !prov.active) {
+                state.mode = 'newest';
+                state.overrideProviderId = '';
+                lastAppliedLayerKey = '';
+                applyActiveImagerySelection();
+                return;
+            }
+            const wantKey = `override:${state.overrideProviderId}:${state.opacity}`;
+            if (lastAppliedLayerKey !== wantKey) {
+                lastAppliedLayerKey = wantKey;
+                setUsgsLayerCapture(null);
+                setSentinel2LayerCapture(null);
+                setCustomTileLayerActive(false);
+                setExternalLayersActiveKey(null);
+                setMapOverlaysExtensionVisible(false);
+                setWmeAdditionalImageryVisible(false);
+                setWmeSatelliteBaseVisible(true);
+            }
+            renderAllUi();
+            return;
+        }
+
         // 'off' turns off THIS script's updated overlays and leaves default Waze satellite imagery ON
         if (effMode === 'off') {
-            setUsgsLayerCapture(null);
-            setSentinel2LayerCapture(null);
-            setCustomTileLayerActive(false);
-            setExternalLayersActiveKey(null);
-            emitBus('wme-ida:select-capture', { providerId: null });
-            setMapOverlaysExtensionVisible(false);
-            setWmeAdditionalImageryVisible(false);
-            setWmeSatelliteBaseVisible(true);
+            if (lastAppliedLayerKey !== 'mode:off') {
+                lastAppliedLayerKey = 'mode:off';
+                setUsgsLayerCapture(null);
+                setSentinel2LayerCapture(null);
+                setCustomTileLayerActive(false);
+                setExternalLayersActiveKey(null);
+                emitBus('wme-ida:select-capture', { providerId: null });
+                setMapOverlaysExtensionVisible(false);
+                setWmeAdditionalImageryVisible(false);
+                setWmeSatelliteBaseVisible(true);
+            }
             renderAllUi();
             return;
         }
 
         if (effMode === 'pneo') {
-            setUsgsLayerCapture(null);
-            setSentinel2LayerCapture(null);
-            setCustomTileLayerActive(false);
-            setExternalLayersActiveKey(null);
-            emitBus('wme-ida:select-capture', { providerId: null });
-            setMapOverlaysExtensionVisible(false);
-            setWmeSatelliteBaseVisible(true);
-            setWmeAdditionalImageryVisible(true);
+            if (lastAppliedLayerKey !== 'mode:pneo') {
+                lastAppliedLayerKey = 'mode:pneo';
+                setUsgsLayerCapture(null);
+                setSentinel2LayerCapture(null);
+                setCustomTileLayerActive(false);
+                setExternalLayersActiveKey(null);
+                emitBus('wme-ida:select-capture', { providerId: null });
+                setMapOverlaysExtensionVisible(false);
+                setWmeSatelliteBaseVisible(true);
+                setWmeAdditionalImageryVisible(true);
+            }
             renderAllUi();
             return;
         }
 
         if (effMode === 'sentinel-s2') {
-            setUsgsLayerCapture(null);
-            setCustomTileLayerActive(false);
-            setExternalLayersActiveKey(null);
-            emitBus('wme-ida:select-capture', { providerId: null });
-            setMapOverlaysExtensionVisible(false);
-            setWmeAdditionalImageryVisible(false);
-            setWmeSatelliteBaseVisible(true);
             const gridKey = state.lastCenter ? `${state.lastCenter.lat.toFixed(2)},${state.lastCenter.lon.toFixed(2)}` : '';
             const s2List = gridKey ? (sentinel2Cache.get(gridKey) || []) : [];
             const latestS2 = s2List.length ? s2List[s2List.length - 1] : null;
-            setSentinel2LayerCapture(latestS2);
+            const wantKey = `mode:s2:${latestS2 ? latestS2.s2ItemId : 'none'}:${state.opacity}`;
+            if (lastAppliedLayerKey !== wantKey) {
+                lastAppliedLayerKey = wantKey;
+                setUsgsLayerCapture(null);
+                setCustomTileLayerActive(false);
+                setExternalLayersActiveKey(null);
+                emitBus('wme-ida:select-capture', { providerId: null });
+                setMapOverlaysExtensionVisible(false);
+                setWmeAdditionalImageryVisible(false);
+                setWmeSatelliteBaseVisible(true);
+                setSentinel2LayerCapture(latestS2);
+            }
             renderAllUi();
             return;
         }
@@ -1447,14 +1488,18 @@
                 applyActiveImagerySelection();
                 return;
             }
-            setUsgsLayerCapture(null);
-            setSentinel2LayerCapture(null);
-            setExternalLayersActiveKey(null);
-            emitBus('wme-ida:select-capture', { providerId: null });
-            setMapOverlaysExtensionVisible(false);
-            setWmeAdditionalImageryVisible(false);
-            setWmeSatelliteBaseVisible(true);
-            setCustomTileLayerActive(true);
+            const wantKey = `mode:custom:${normalizeCustomTileTemplate(state.customTileUrl)}:${state.customTileMaxZoom}:${state.opacity}`;
+            if (lastAppliedLayerKey !== wantKey) {
+                lastAppliedLayerKey = wantKey;
+                setUsgsLayerCapture(null);
+                setSentinel2LayerCapture(null);
+                setExternalLayersActiveKey(null);
+                emitBus('wme-ida:select-capture', { providerId: null });
+                setMapOverlaysExtensionVisible(false);
+                setWmeAdditionalImageryVisible(false);
+                setWmeSatelliteBaseVisible(true);
+                setCustomTileLayerActive(true);
+            }
             renderAllUi();
             return;
         }
@@ -1469,71 +1514,84 @@
                 return;
             }
             state.activeExternalKey = chosenExt.key;
-            setUsgsLayerCapture(null);
-            setSentinel2LayerCapture(null);
-            setCustomTileLayerActive(false);
-            emitBus('wme-ida:select-capture', { providerId: null });
-            setMapOverlaysExtensionVisible(false);
-            setWmeAdditionalImageryVisible(false);
-            setWmeSatelliteBaseVisible(true);
-            setExternalLayersActiveKey(chosenExt.key);
+            const wantKey = `mode:ext:${chosenExt.key}:${state.opacity}`;
+            if (lastAppliedLayerKey !== wantKey) {
+                lastAppliedLayerKey = wantKey;
+                setUsgsLayerCapture(null);
+                setSentinel2LayerCapture(null);
+                setCustomTileLayerActive(false);
+                emitBus('wme-ida:select-capture', { providerId: null });
+                setMapOverlaysExtensionVisible(false);
+                setWmeAdditionalImageryVisible(false);
+                setWmeSatelliteBaseVisible(true);
+                setExternalLayersActiveKey(chosenExt.key);
+            }
             renderAllUi();
             return;
         }
 
         if (effMode === 'map-overlays') {
-            setUsgsLayerCapture(null);
-            setSentinel2LayerCapture(null);
-            setCustomTileLayerActive(false);
-            setExternalLayersActiveKey(null);
-            emitBus('wme-ida:select-capture', { providerId: null });
-            setWmeAdditionalImageryVisible(false);
-            setMapOverlaysExtensionVisible(true);
+            if (lastAppliedLayerKey !== `mode:map-overlays:${state.opacity}`) {
+                lastAppliedLayerKey = `mode:map-overlays:${state.opacity}`;
+                setUsgsLayerCapture(null);
+                setSentinel2LayerCapture(null);
+                setCustomTileLayerActive(false);
+                setExternalLayersActiveKey(null);
+                emitBus('wme-ida:select-capture', { providerId: null });
+                setWmeAdditionalImageryVisible(false);
+                setMapOverlaysExtensionVisible(true);
+            }
             renderAllUi();
             return;
         }
 
         // Dated Modes: 'newest' | 'sharpest' (with optional historical pin from slider/stepper)
-        setMapOverlaysExtensionVisible(false);
-        setWmeAdditionalImageryVisible(false);
-        setWmeSatelliteBaseVisible(true);
-        setExternalLayersActiveKey(null);
-
         const cap = (state.selectedIndex >= 0 && state.selectedIndex < state.timeline.length)
             ? state.timeline[state.selectedIndex]
             : null;
+        const wantCapKey = cap
+            ? `cap:${cap.providerId}:${cap.id}:${Boolean(cap.isLatestForProvider)}:${state.opacity}`
+            : 'cap:none';
 
-        if (!cap || cap.providerId === 'wme-google-default') {
-            setUsgsLayerCapture(null);
-            setSentinel2LayerCapture(null);
-            setCustomTileLayerActive(false);
-            emitBus('wme-ida:select-capture', { providerId: null });
-        } else if (cap.providerId === 'usgs-naip') {
-            setSentinel2LayerCapture(null);
-            setCustomTileLayerActive(false);
-            emitBus('wme-ida:select-capture', { providerId: null });
-            setUsgsLayerCapture(cap);
-        } else if (cap.providerId === 'copernicus-s2') {
-            setUsgsLayerCapture(null);
-            setCustomTileLayerActive(false);
-            emitBus('wme-ida:select-capture', { providerId: null });
-            setSentinel2LayerCapture(cap);
-        } else if (cap.providerId === 'custom-tile-url') {
-            setUsgsLayerCapture(null);
-            setSentinel2LayerCapture(null);
-            emitBus('wme-ida:select-capture', { providerId: null });
-            setCustomTileLayerActive(true);
-        } else {
-            setUsgsLayerCapture(null);
-            setSentinel2LayerCapture(null);
-            setCustomTileLayerActive(false);
-            emitBus('wme-ida:select-capture', {
-                providerId: cap.providerId,
-                captureId: cap.id,
-                dateIso: cap.dateIso,
-                isLatestForProvider: Boolean(cap.isLatestForProvider),
-                opacity: state.opacity
-            });
+        if (lastAppliedLayerKey !== wantCapKey) {
+            lastAppliedLayerKey = wantCapKey;
+            setMapOverlaysExtensionVisible(false);
+            setWmeAdditionalImageryVisible(false);
+            setWmeSatelliteBaseVisible(true);
+            setExternalLayersActiveKey(null);
+
+            if (!cap || cap.providerId === 'wme-google-default') {
+                setUsgsLayerCapture(null);
+                setSentinel2LayerCapture(null);
+                setCustomTileLayerActive(false);
+                emitBus('wme-ida:select-capture', { providerId: null });
+            } else if (cap.providerId === 'usgs-naip') {
+                setSentinel2LayerCapture(null);
+                setCustomTileLayerActive(false);
+                emitBus('wme-ida:select-capture', { providerId: null });
+                setUsgsLayerCapture(cap);
+            } else if (cap.providerId === 'copernicus-s2') {
+                setUsgsLayerCapture(null);
+                setCustomTileLayerActive(false);
+                emitBus('wme-ida:select-capture', { providerId: null });
+                setSentinel2LayerCapture(cap);
+            } else if (cap.providerId === 'custom-tile-url') {
+                setUsgsLayerCapture(null);
+                setSentinel2LayerCapture(null);
+                emitBus('wme-ida:select-capture', { providerId: null });
+                setCustomTileLayerActive(true);
+            } else {
+                setUsgsLayerCapture(null);
+                setSentinel2LayerCapture(null);
+                setCustomTileLayerActive(false);
+                emitBus('wme-ida:select-capture', {
+                    providerId: cap.providerId,
+                    captureId: cap.id,
+                    dateIso: cap.dateIso,
+                    isLatestForProvider: Boolean(cap.isLatestForProvider),
+                    opacity: state.opacity
+                });
+            }
         }
 
         renderAllUi();
@@ -1612,6 +1670,12 @@
             for (const caps of provMap.values()) {
                 for (const c of caps) consider(c);
             }
+        } else if (state.lastCenter) {
+            for (const lastEntry of lastKnownProviderCaptures.values()) {
+                if (Math.hypot(state.lastCenter.lat - lastEntry.lat, state.lastCenter.lon - lastEntry.lon) < 0.04) {
+                    for (const c of lastEntry.captures) consider(c);
+                }
+            }
         }
 
         const merged = Array.from(byDate.values()).sort((a, b) => a.timestampMs - b.timestampMs);
@@ -1620,7 +1684,9 @@
     }
 
     function makeProviderGridKey(lat, lon) {
-        return `${Number(lat).toFixed(3)},${Number(lon).toFixed(3)}`;
+        const snapLat = (Math.round(Number(lat) * 200) / 200).toFixed(3);
+        const snapLon = (Math.round(Number(lon) * 200) / 200).toFixed(3);
+        return `${snapLat},${snapLon}`;
     }
 
     function recomputeViewportFromCaches(gridKey, provGridKey) {
@@ -1631,7 +1697,7 @@
         applyActiveImagerySelection();
     }
 
-    async function refreshViewportImagery() {
+    async function refreshViewportImagery(force = true) {
         if (!sdk) return;
         let center, zoom;
         try {
@@ -1642,6 +1708,15 @@
         }
         if (!center || typeof center.lon !== 'number' || typeof center.lat !== 'number') return;
 
+        const gridKey = `${center.lat.toFixed(2)},${center.lon.toFixed(2)}`;
+        const provGridKey = makeProviderGridKey(center.lat, center.lon);
+
+        if (!force && gridKey === state.lastEvaluatedGridKey && provGridKey === state.lastEvaluatedProvKey) {
+            state.lastCenter = center;
+            state.lastZoom = zoom;
+            return;
+        }
+
         const prevCenter = state.lastCenter;
         const jumpedFar = prevCenter
             ? Math.hypot(center.lat - prevCenter.lat, center.lon - prevCenter.lon) > 0.05
@@ -1649,10 +1724,10 @@
 
         state.lastCenter = center;
         state.lastZoom = zoom;
+        state.lastEvaluatedGridKey = gridKey;
+        state.lastEvaluatedProvKey = provGridKey;
 
         const reqId = `req_${++activeRequestId}`;
-        const gridKey = `${center.lat.toFixed(2)},${center.lon.toFixed(2)}`;
-        const provGridKey = makeProviderGridKey(center.lat, center.lon);
 
         const effMode = getEffectiveMode();
         if (state.barVisible && effMode !== 'off') {
@@ -2906,6 +2981,19 @@
             else list.push(entry);
         };
 
+        if (state.mode === 'provider-override' && state.overrideProviderId) {
+            const prov = registeredProviders.get(state.overrideProviderId);
+            if (prov && prov.active) {
+                const tag = prov.sourceTag || 'Manual';
+                insertBeforeOff({
+                    value: 'provider-override',
+                    shortLabel: `\uD83D\uDCCC ${tag} Manual`,
+                    title: `${prov.name || tag} was toggled ON manually and stays on top until you uncheck it or select another mode here.`,
+                    isActive: true
+                });
+            }
+        }
+
         if (hasValidCustomTileLayer()) {
             const lbl = getCustomTileDisplayLabel();
             insertBeforeOff({
@@ -3019,6 +3107,10 @@
     function getShortSourceAbbrev(cap, modeVal) {
         if (modeVal === 'pneo') return 'PNEO';
         if (modeVal === 'sentinel-s2') return 'S2';
+        if (modeVal === 'provider-override') {
+            const prov = registeredProviders.get(state.overrideProviderId);
+            return String((prov && prov.sourceTag) || 'AER').slice(0, 4);
+        }
         if (modeVal === 'custom-url') return getCustomTileBadgeTag();
         if (modeVal === 'map-overlays') return 'OVLY';
         if (modeVal === 'external-layer') {
@@ -3141,6 +3233,19 @@
                 headline = state.loading ? 'Loading...' : 'Copernicus';
                 resText = '10m';
                 age = { short: 'Weekly', full: 'Copernicus Sentinel-2 10m open legal imagery', tier: 'fresh' };
+            }
+        } else if (state.mode === 'provider-override') {
+            const prov = registeredProviders.get(state.overrideProviderId);
+            if (prov && prov.activeDateIso) {
+                headline = formatFixedPlainDate(prov.activeDateIso);
+                resText = formatResShort(prov.resolutionM);
+                resCls = (prov.resolutionM && prov.resolutionM <= 0.12) ? 'wida-res-hd' : 'wida-res-sat';
+                age = formatCompactAge(prov.activeDateIso);
+                detailTip = `${prov.name || prov.sourceTag} manually toggled ON \u00B7 ${prov.activeDateIso} (${age.full})`;
+            } else {
+                headline = prov ? String(prov.name || prov.sourceTag || 'Manual').slice(0, 12) : 'Manual';
+                resText = prov ? formatResShort(prov.resolutionM) : '';
+                age = { short: 'Pinned', full: 'Manually toggled ON', tier: 'fresh' };
             }
         } else if (state.mode === 'custom-url') {
             const lbl = getCustomTileDisplayLabel();
@@ -4049,6 +4154,35 @@
             if (!info || !info.providerId) return;
             const isNewProvider = !registeredProviders.has(info.providerId);
             registeredProviders.set(info.providerId, info);
+
+            if (info.manualOverride) {
+                lastAppliedLayerKey = '';
+                if (info.active) {
+                    state.mode = 'provider-override';
+                    state.overrideProviderId = info.providerId;
+                    state.isHistoricalPin = false;
+                    if (state.displayStyle === 'simple-toggle') state.simpleToggleActive = true;
+                    saveSettings();
+                    applyActiveImagerySelection();
+                    return;
+                }
+                if (!info.active && state.mode === 'provider-override' && state.overrideProviderId === info.providerId) {
+                    state.mode = 'newest';
+                    state.overrideProviderId = '';
+                    saveSettings();
+                    if (state.lastCenter) {
+                        const gk = `${state.lastCenter.lat.toFixed(2)},${state.lastCenter.lon.toFixed(2)}`;
+                        const pgk = makeProviderGridKey(state.lastCenter.lat, state.lastCenter.lon);
+                        recomputeViewportFromCaches(gk, pgk);
+                    } else {
+                        applyActiveImagerySelection();
+                    }
+                    return;
+                }
+            } else if (state.mode === 'provider-override' && state.overrideProviderId === info.providerId) {
+                renderAllUi();
+            }
+
             if (isNewProvider && state.lastCenter && state.barVisible && getEffectiveMode() !== 'off') {
                 const provGridKey = makeProviderGridKey(state.lastCenter.lat, state.lastCenter.lon);
                 const provMap = providerCapturesByGrid.get(provGridKey);
@@ -4067,6 +4201,12 @@
         pageWin.addEventListener('wme-ida:dates-response', (e) => {
             const resp = parseBusDetail(e);
             if (!resp || !resp.providerId || !Array.isArray(resp.captures) || !state.lastCenter) return;
+
+            lastKnownProviderCaptures.set(resp.providerId, {
+                lat: state.lastCenter.lat,
+                lon: state.lastCenter.lon,
+                captures: resp.captures
+            });
 
             const curProvGridKey = makeProviderGridKey(state.lastCenter.lat, state.lastCenter.lon);
             const targetProvKey = resp.provGridKey || curProvGridKey;
@@ -4193,7 +4333,7 @@
             eventHandler: () => {
                 if (moveDebounceTimer) clearTimeout(moveDebounceTimer);
                 moveDebounceTimer = setTimeout(() => {
-                    refreshViewportImagery();
+                    refreshViewportImagery(false);
                 }, 120);
             }
         });
