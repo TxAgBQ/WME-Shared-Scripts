@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Imagery Date Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.06.14
+// @version      2026.12.06.15
 // @description  Unified recency-and-quality-first overhead imagery timeline for WME using strictly legal sources (WME Google Satellite, WME PNEO, public-domain USGS/USDA NAIP, and open Copernicus Sentinel-2) on a movable bar or thin footer strip. Display only.
 // @author       TxAgBQ
 // @license      MIT
@@ -31,7 +31,7 @@
 
     const SCRIPT_ID = 'wme-imagery-date-assist';
     const SCRIPT_NAME = 'WME Imagery Date Assist';
-    const SCRIPT_VERSION = '2026.12.06.14';
+    const SCRIPT_VERSION = '2026.12.06.15';
     const LAYER_CHECKBOX_NAME = 'Imagery Date Assist';
 
     const USGS_OL_UNIQUE_NAME = '__wme_imagery_date_assist_usgs';
@@ -2615,52 +2615,89 @@
         .wida-simple-btn {
             display: inline-flex;
             align-items: center;
-            justify-content: center;
-            gap: 5px;
-            width: 152px;
-            min-width: 152px;
-            max-width: 152px;
+            justify-content: flex-start;
+            gap: 6px;
+            width: 158px;
+            min-width: 158px;
+            max-width: 158px;
             height: 24px;
             border-radius: 12px;
             border: 1px solid #dadce0;
             background: #ffffff;
             color: #202124;
+            font-family: Rubik, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             font-weight: 700;
             font-size: 11.5px;
+            line-height: 1;
             font-variant-numeric: tabular-nums;
             cursor: pointer;
-            padding: 0 8px;
+            padding: 0 9px;
+            margin: 0;
             box-sizing: border-box;
             transition: box-shadow 0.08s, transform 0.08s;
         }
         .wida-simple-src {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 34px;
+            min-width: 34px;
+            max-width: 34px;
+            flex: 0 0 34px;
+            height: 15px;
             font-size: 9.5px;
             font-weight: 700;
-            padding: 0 4px;
+            line-height: 1;
+            padding: 0 3px;
             border-radius: 4px;
             background: rgba(0, 0, 0, 0.07);
             color: inherit;
-            line-height: 1.4;
+            box-sizing: border-box;
+        }
+        .wida-simple-date {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: 1 1 auto;
+            height: 15px;
+            line-height: 1;
+            text-align: center;
+            white-space: nowrap;
         }
         .wida-simple-btn:active {
             box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.35);
             transform: translateY(1px);
         }
         .wida-strip .wida-simple-btn {
-            width: 144px;
-            min-width: 144px;
-            max-width: 144px;
-            height: 18px;
+            width: 148px;
+            min-width: 148px;
+            max-width: 148px;
+            height: 19px;
+            padding: 0 7px;
+            gap: 5px;
             font-size: 11px;
-            border-radius: 9px;
+            border-radius: 9.5px;
             border-color: #c4c8cc;
             color: #111111;
         }
+        .wida-strip .wida-simple-src {
+            width: 32px;
+            min-width: 32px;
+            max-width: 32px;
+            flex: 0 0 32px;
+            height: 13px;
+            font-size: 9px;
+        }
+        .wida-strip .wida-simple-date {
+            height: 13px;
+        }
         .wida-simple-dot {
-            width: 8px;
-            height: 8px;
+            width: 7px;
+            height: 7px;
             border-radius: 50%;
-            flex: 0 0 8px;
+            flex: 0 0 7px;
+            display: block;
+            margin: 0;
         }
         .wida-simple-on .wida-simple-dot { background: #137333; }
         .wida-simple-off .wida-simple-dot { background: #9aa0a6; }
@@ -2669,7 +2706,10 @@
     `;
 
     function ensureGlobalStyles() {
-        if (!document.getElementById('wme-ida-styles')) {
+        const existing = document.getElementById('wme-ida-styles');
+        if (existing) {
+            existing.textContent = GLOBAL_CSS;
+        } else {
             document.head.appendChild(el('style', { id: 'wme-ida-styles', textContent: GLOBAL_CSS }));
         }
     }
@@ -3031,7 +3071,7 @@
             },
                 el('span', { className: 'wida-simple-dot' }),
                 el('span', { className: 'wida-simple-src', textContent: simpleSrc }),
-                el('span', { textContent: dateStr })
+                el('span', { className: 'wida-simple-date', textContent: dateStr })
             );
             frag.appendChild(toggleBtn);
             return frag;
