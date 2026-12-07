@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Imagery Date Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.06.15
+// @version      2026.12.07.01
 // @description  Unified recency-and-quality-first overhead imagery timeline for WME using strictly legal sources (WME Google Satellite, WME PNEO, public-domain USGS/USDA NAIP, and open Copernicus Sentinel-2) on a movable bar or thin footer strip. Display only.
 // @author       TxAgBQ
 // @license      MIT
@@ -31,7 +31,7 @@
 
     const SCRIPT_ID = 'wme-imagery-date-assist';
     const SCRIPT_NAME = 'WME Imagery Date Assist';
-    const SCRIPT_VERSION = '2026.12.06.15';
+    const SCRIPT_VERSION = '2026.12.07.01';
     const LAYER_CHECKBOX_NAME = 'Imagery Date Assist';
 
     const USGS_OL_UNIQUE_NAME = '__wme_imagery_date_assist_usgs';
@@ -2285,26 +2285,19 @@
             color: #000000;
         }
         .wida-mode-menu {
-            position: absolute;
-            left: 0;
+            position: fixed;
             width: 285px;
+            max-height: calc(100vh - 24px);
+            overflow-y: auto;
             background: #ffffff;
             border: 1px solid #dadce0;
             border-radius: 8px;
             box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
             padding: 5px;
-            z-index: 999995;
+            z-index: 2147483640;
             white-space: normal;
-        }
-        .wida-mode-menu.flip-right {
-            left: auto;
-            right: 0;
-        }
-        .wida-mode-menu.open-down {
-            top: calc(100% + 5px);
-        }
-        .wida-mode-menu.open-up {
-            bottom: calc(100% + 5px);
+            font-family: Rubik, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            box-sizing: border-box;
         }
         .wida-mode-opt {
             padding: 6px 8px;
@@ -2955,16 +2948,32 @@
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            if (wrap.querySelector('.wida-mode-menu')) {
+            if (wrap.dataset.menuOpen === '1') {
                 closeOpenDropdown();
                 return;
             }
             closeOpenDropdown();
 
             const rect = btn.getBoundingClientRect();
+            const menuW = 285;
             const openUp = isStrip || rect.top > window.innerHeight * 0.55;
-            const flipRight = rect.left + 285 > window.innerWidth - 8 && rect.right - 285 >= 8;
-            const menu = el('div', { className: `wida-mode-menu ${openUp ? 'open-up' : 'open-down'}${flipRight ? ' flip-right' : ''}` });
+            const flipRight = rect.left + menuW > window.innerWidth - 8 && rect.right - menuW >= 8;
+            const leftPx = flipRight
+                ? Math.round(rect.right - menuW)
+                : Math.round(Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - menuW - 8)));
+
+            const menu = el('div', { className: 'wida-mode-menu' });
+            menu.style.left = `${leftPx}px`;
+            if (openUp) {
+                menu.style.bottom = `${Math.max(6, Math.round(window.innerHeight - rect.top + 5))}px`;
+                menu.style.top = 'auto';
+            } else {
+                menu.style.top = `${Math.max(6, Math.round(rect.bottom + 5))}px`;
+                menu.style.bottom = 'auto';
+            }
+            for (const evt of ['mousedown', 'dblclick', 'wheel', 'contextmenu']) {
+                menu.addEventListener(evt, (ev) => ev.stopPropagation());
+            }
 
             for (const def of getDynamicModeEntries()) {
                 const isAct = Boolean(def.isActive);
@@ -2992,10 +3001,12 @@
                 menu.appendChild(opt);
             }
 
-            wrap.appendChild(menu);
+            wrap.dataset.menuOpen = '1';
+            document.body.appendChild(menu);
             const onDocClick = () => closeOpenDropdown();
             setTimeout(() => document.addEventListener('click', onDocClick, { once: true }), 0);
             openDropdownCleanup = () => {
+                delete wrap.dataset.menuOpen;
                 menu.remove();
                 document.removeEventListener('click', onDocClick);
             };
