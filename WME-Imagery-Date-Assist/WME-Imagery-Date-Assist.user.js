@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Imagery Date Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.06.12
+// @version      2026.12.06.14
 // @description  Unified recency-and-quality-first overhead imagery timeline for WME using strictly legal sources (WME Google Satellite, WME PNEO, public-domain USGS/USDA NAIP, and open Copernicus Sentinel-2) on a movable bar or thin footer strip. Display only.
 // @author       TxAgBQ
 // @license      MIT
@@ -31,7 +31,7 @@
 
     const SCRIPT_ID = 'wme-imagery-date-assist';
     const SCRIPT_NAME = 'WME Imagery Date Assist';
-    const SCRIPT_VERSION = '2026.12.06.12';
+    const SCRIPT_VERSION = '2026.12.06.14';
     const LAYER_CHECKBOX_NAME = 'Imagery Date Assist';
 
     const USGS_OL_UNIQUE_NAME = '__wme_imagery_date_assist_usgs';
@@ -154,6 +154,7 @@
         selectedIndex: -1,     // Active index in state.timeline
         isHistoricalPin: false,// True when user manually scrubbed/stepped away from auto selection
         pinnedDateIso: null,   // Target date kept when panning while historical date is pinned
+        sidebarSettingsOpen: false,
         loading: false,
         mapOverlaysDetected: false,
         lastCenter: null,
@@ -1142,7 +1143,7 @@
         if (uName.startsWith('__wme_imagery_date_assist_')) return false;
         if ((nm || uName).toLowerCase() === 'map-overlays') return false;
 
-        const nativePat = /^(satellite_imagery|google_maps|livemap|osm|cities|roads|venues|nodes|closures|areas|problems|map_problems|update_requests|gps_points|aerial_imagery|merged_collection_|satellite_(pleiades|pneo|skysat|worldview|geoeye)|super_resolution_sentinel)/i;
+        const nativePat = /^(satellite_imagery|google_maps|livemap|osm|street[_ -]?view|traffic|realtime[_ -]?traffic|cities|roads|venues|nodes|closures|areas|problems|map_problems|update_requests|gps_points|aerial_imagery|merged_collection_|satellite_(pleiades|pneo|skysat|worldview|geoeye)|super_resolution_sentinel)/i;
         if (nativePat.test(uName) || nativePat.test(nm)) return false;
 
         for (const info of registeredProviders.values()) {
@@ -1193,7 +1194,7 @@
 
         // Also detect external basemap scripts that register a Layer Switcher checkbox before creating their OL layer
         try {
-            const regNamesLower = new Set([LAYER_CHECKBOX_NAME.toLowerCase(), 'satellite imagery', 'additional imagery']);
+            const regNamesLower = new Set([LAYER_CHECKBOX_NAME.toLowerCase(), 'satellite imagery', 'additional imagery', 'street view']);
             for (const info of registeredProviders.values()) {
                 if (info && info.name) regNamesLower.add(String(info.name).toLowerCase());
             }
@@ -3390,6 +3391,14 @@
         sideUi.s2TimelineToggle.checked = state.includeSentinelOnTimeline;
         if (sideUi.passiveExtToggle) sideUi.passiveExtToggle.checked = state.passiveExternalLayers;
         if (sideUi.customEnableToggle) sideUi.customEnableToggle.checked = state.customTileEnabled;
+        if (sideUi.settingsDrawer) {
+            sideUi.settingsDrawer.style.display = state.sidebarSettingsOpen ? 'block' : 'none';
+        }
+        if (sideUi.gearBtn) {
+            sideUi.gearBtn.style.background = state.sidebarSettingsOpen ? '#e8f0fe' : '#ffffff';
+            sideUi.gearBtn.style.color = state.sidebarSettingsOpen ? '#174ea6' : '#3c4043';
+            sideUi.gearBtn.style.borderColor = state.sidebarSettingsOpen ? '#1a73e8' : '#dadce0';
+        }
         if (sideUi.extDetectedStatus) {
             const exts = scanExternalTileLayers();
             sideUi.extDetectedStatus.textContent = !state.passiveExternalLayers
@@ -3758,11 +3767,121 @@
             el('strong', { style: { fontSize: '13px' }, textContent: SCRIPT_NAME })
         );
 
+        sideUi.gearBtn = el('button', {
+            type: 'button',
+            title: 'Show or hide imagery source & UI settings',
+            textContent: '\u2699',
+            style: {
+                width: '24px',
+                height: '24px',
+                padding: '0',
+                borderRadius: '6px',
+                border: '1px solid #dadce0',
+                background: '#ffffff',
+                color: '#3c4043',
+                fontSize: '14px',
+                lineHeight: '1',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+            },
+            onclick: () => {
+                state.sidebarSettingsOpen = !state.sidebarSettingsOpen;
+                syncSidebarOptionsForm();
+            }
+        });
+
+        sideUi.settingsDrawer = el('div', {
+            style: {
+                display: 'none',
+                background: '#fff',
+                border: '1px solid #dadce0',
+                borderRadius: '8px',
+                padding: '9px',
+                marginBottom: '10px'
+            }
+        },
+            makeChk(sideUi.cleanFooterCb, 'Hide wasted footer links (keep Keyboard shortcuts)', 'Hides Imagery copyright, Terms, Notices, Get help, and Editing Forum in the bottom strip'),
+            makeChk(sideUi.collapseEeToggle, 'Collapse WME Additional Imagery list'),
+            el('div', { style: { fontWeight: '700', fontSize: '11px', color: '#137333', margin: '8px 0 4px', borderTop: '1px solid #eceff1', paddingTop: '6px' }, textContent: 'Legal / Public-Domain Sources' }),
+            makeChk(sideUi.usgsToggle, 'USGS/USDA NAIP public-domain aerials (60cm)', '100% U.S. public-domain orthoimagery — often years newer than satellite in rural counties'),
+            makeChk(sideUi.s2Toggle, 'Copernicus Sentinel-2 weekly cloud-free passes (10m)', '100% open legal EU Copernicus license — flown every 3-5 days to spot major new corridors'),
+            makeChk(sideUi.s2TimelineToggle, 'Include 10m Sentinel-2 on Auto: Newest slider', 'Off by default so Auto: Newest stays sharp at street zoom; click S2 below anytime to view'),
+            el('div', { style: { borderTop: '1px solid #eceff1', marginTop: '8px', paddingTop: '6px' } },
+                el('div', { style: { fontWeight: '700', fontSize: '11px', color: '#3c4043', marginBottom: '5px' }, textContent: 'External Scripts & Custom Tile URL (Local)' }),
+                makeChk(sideUi.passiveExtToggle, 'Detect external basemap scripts automatically', 'Passively detects raster tile layers mounted by other installed userscripts so you can toggle them from the bar or Alt+X'),
+                sideUi.extDetectedStatus,
+                makeChk(sideUi.customEnableToggle, 'Enable Custom XYZ / ArcGIS Tile URL', 'Stored only in your own browser; supports {z}/{x}/{y}, {-y}, {quadkey}, or .../MapServer'),
+                el('div', { style: { display: 'flex', gap: '4px' } }, sideUi.customLabelInp, sideUi.customDateInp),
+                sideUi.customUrlInp,
+                el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '5px', marginTop: '5px' } },
+                    el('label', { style: { fontSize: '10.5px', color: '#5f6368', display: 'inline-flex', alignItems: 'center', gap: '4px' } }, 'Max Z:', sideUi.customMaxZInp),
+                    el('div', { style: { display: 'inline-flex', gap: '4px' } },
+                        el('button', {
+                            type: 'button',
+                            textContent: 'Save & View',
+                            style: { padding: '3px 8px', borderRadius: '5px', border: '1px solid #1a73e8', background: '#e8f0fe', color: '#174ea6', fontSize: '11px', fontWeight: '600', cursor: 'pointer' },
+                            onclick: () => {
+                                const norm = normalizeCustomTileTemplate(sideUi.customUrlInp.value);
+                                if (!norm) {
+                                    sideUi.customStatus.style.color = '#c5221f';
+                                    sideUi.customStatus.textContent = 'Enter an https:// tile URL ({z}/{x}/{y} or .../MapServer).';
+                                    return;
+                                }
+                                state.customTileLabel = sideUi.customLabelInp.value.trim();
+                                state.customTileUrl = sideUi.customUrlInp.value.trim();
+                                state.customTileDateIso = sideUi.customDateInp.value.trim();
+                                state.customTileMaxZoom = Math.min(22, Math.max(14, Number(sideUi.customMaxZInp.value) || 20));
+                                state.customTileEnabled = true;
+                                sideUi.customEnableToggle.checked = true;
+                                if (!state.customTileDateIso) {
+                                    state.mode = 'custom-url';
+                                    state.isHistoricalPin = false;
+                                }
+                                saveSettings();
+                                sideUi.customStatus.style.color = '#137333';
+                                sideUi.customStatus.textContent = 'Saved locally in your browser.';
+                                refreshViewportImagery();
+                                applyActiveImagerySelection();
+                            }
+                        }),
+                        el('button', {
+                            type: 'button',
+                            textContent: 'Clear',
+                            style: { padding: '3px 7px', borderRadius: '5px', border: '1px solid #dadce0', background: '#f8f9fa', color: '#3c4043', fontSize: '11px', cursor: 'pointer' },
+                            onclick: () => {
+                                state.customTileEnabled = false;
+                                state.customTileLabel = '';
+                                state.customTileUrl = '';
+                                state.customTileDateIso = '';
+                                sideUi.customLabelInp.value = '';
+                                sideUi.customUrlInp.value = '';
+                                sideUi.customDateInp.value = '';
+                                sideUi.customEnableToggle.checked = false;
+                                if (state.mode === 'custom-url') state.mode = 'newest';
+                                saveSettings();
+                                setCustomTileLayerActive(false);
+                                sideUi.customStatus.textContent = '';
+                                refreshViewportImagery();
+                                applyActiveImagerySelection();
+                            }
+                        })
+                    )
+                ),
+                sideUi.customStatus
+            ),
+            resetPosBtn
+        );
+
         tabPane.append(
             el('div', { style: { padding: '8px 6px', fontSize: '12px', color: '#202124' } },
                 el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' } },
                     hdrTitle,
-                    el('span', { style: { fontSize: '11px', color: '#5f6368' }, textContent: `v${SCRIPT_VERSION}` })
+                    el('div', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                        el('span', { style: { fontSize: '11px', color: '#5f6368' }, textContent: `v${SCRIPT_VERSION}` }),
+                        sideUi.gearBtn
+                    )
                 ),
                 el('div', { style: { background: '#fff', border: '1px solid #dadce0', borderRadius: '8px', padding: '9px', marginBottom: '10px' } },
                     makeChk(sideUi.barToggle, 'Enable WME Imagery Date Assist UI'),
@@ -3770,90 +3889,15 @@
                         el('div', { style: { fontWeight: '600', fontSize: '11.5px' }, textContent: 'Bar Placement' }),
                         sideUi.placementSel
                     ),
-                    el('div', { style: { marginBottom: '8px' } },
+                    el('div', { style: { marginBottom: '0' } },
                         el('div', { style: { fontWeight: '600', fontSize: '11.5px' }, textContent: 'Display Mode' }),
                         sideUi.styleSel
-                    ),
-                    makeChk(sideUi.cleanFooterCb, 'Hide wasted footer links (keep Keyboard shortcuts)', 'Hides Imagery copyright, Terms, Notices, Get help, and Editing Forum in the bottom strip'),
-                    makeChk(sideUi.collapseEeToggle, 'Collapse WME Additional Imagery list'),
-                    el('div', { style: { fontWeight: '700', fontSize: '11px', color: '#137333', margin: '8px 0 4px', borderTop: '1px solid #eceff1', paddingTop: '6px' }, textContent: 'Legal / Public-Domain Sources' }),
-                    makeChk(sideUi.usgsToggle, 'USGS/USDA NAIP public-domain aerials (60cm)', '100% U.S. public-domain orthoimagery — often years newer than satellite in rural counties'),
-                    makeChk(sideUi.s2Toggle, 'Copernicus Sentinel-2 weekly cloud-free passes (10m)', '100% open legal EU Copernicus license — flown every 3-5 days to spot major new corridors'),
-                    makeChk(sideUi.s2TimelineToggle, 'Include 10m Sentinel-2 on Auto: Newest slider', 'Off by default so Auto: Newest stays sharp at street zoom; click S2 below anytime to view'),
-                    el('details', {
-                        open: Boolean(state.customTileUrl),
-                        style: { borderTop: '1px solid #eceff1', marginTop: '8px', paddingTop: '6px' }
-                    },
-                        el('summary', {
-                            style: { fontWeight: '700', fontSize: '11px', color: '#3c4043', cursor: 'pointer', marginBottom: '5px' },
-                            textContent: 'External Scripts & Custom Tile URL (Local)'
-                        }),
-                        makeChk(sideUi.passiveExtToggle, 'Detect external basemap scripts automatically', 'Passively detects raster tile layers mounted by other installed userscripts so you can toggle them from the bar or Alt+X'),
-                        sideUi.extDetectedStatus,
-                        makeChk(sideUi.customEnableToggle, 'Enable Custom XYZ / ArcGIS Tile URL', 'Stored only in your own browser; supports {z}/{x}/{y}, {-y}, {quadkey}, or .../MapServer'),
-                        el('div', { style: { display: 'flex', gap: '4px' } }, sideUi.customLabelInp, sideUi.customDateInp),
-                        sideUi.customUrlInp,
-                        el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '5px', marginTop: '5px' } },
-                            el('label', { style: { fontSize: '10.5px', color: '#5f6368', display: 'inline-flex', alignItems: 'center', gap: '4px' } }, 'Max Z:', sideUi.customMaxZInp),
-                            el('div', { style: { display: 'inline-flex', gap: '4px' } },
-                                el('button', {
-                                    type: 'button',
-                                    textContent: 'Save & View',
-                                    style: { padding: '3px 8px', borderRadius: '5px', border: '1px solid #1a73e8', background: '#e8f0fe', color: '#174ea6', fontSize: '11px', fontWeight: '600', cursor: 'pointer' },
-                                    onclick: () => {
-                                        const norm = normalizeCustomTileTemplate(sideUi.customUrlInp.value);
-                                        if (!norm) {
-                                            sideUi.customStatus.style.color = '#c5221f';
-                                            sideUi.customStatus.textContent = 'Enter an https:// tile URL ({z}/{x}/{y} or .../MapServer).';
-                                            return;
-                                        }
-                                        state.customTileLabel = sideUi.customLabelInp.value.trim();
-                                        state.customTileUrl = sideUi.customUrlInp.value.trim();
-                                        state.customTileDateIso = sideUi.customDateInp.value.trim();
-                                        state.customTileMaxZoom = Math.min(22, Math.max(14, Number(sideUi.customMaxZInp.value) || 20));
-                                        state.customTileEnabled = true;
-                                        sideUi.customEnableToggle.checked = true;
-                                        if (!state.customTileDateIso) {
-                                            state.mode = 'custom-url';
-                                            state.isHistoricalPin = false;
-                                        }
-                                        saveSettings();
-                                        sideUi.customStatus.style.color = '#137333';
-                                        sideUi.customStatus.textContent = 'Saved locally in your browser.';
-                                        refreshViewportImagery();
-                                        applyActiveImagerySelection();
-                                    }
-                                }),
-                                el('button', {
-                                    type: 'button',
-                                    textContent: 'Clear',
-                                    style: { padding: '3px 7px', borderRadius: '5px', border: '1px solid #dadce0', background: '#f8f9fa', color: '#3c4043', fontSize: '11px', cursor: 'pointer' },
-                                    onclick: () => {
-                                        state.customTileEnabled = false;
-                                        state.customTileLabel = '';
-                                        state.customTileUrl = '';
-                                        state.customTileDateIso = '';
-                                        sideUi.customLabelInp.value = '';
-                                        sideUi.customUrlInp.value = '';
-                                        sideUi.customDateInp.value = '';
-                                        sideUi.customEnableToggle.checked = false;
-                                        if (state.mode === 'custom-url') state.mode = 'newest';
-                                        saveSettings();
-                                        setCustomTileLayerActive(false);
-                                        sideUi.customStatus.textContent = '';
-                                        refreshViewportImagery();
-                                        applyActiveImagerySelection();
-                                    }
-                                })
-                            )
-                        ),
-                        sideUi.customStatus
-                    ),
-                    resetPosBtn
+                    )
                 ),
+                sideUi.settingsDrawer,
                 el('div', { style: { fontWeight: '700', marginBottom: '4px' }, textContent: 'Latest by Source (at Map Center)' }),
                 sideUi.sourceSummaryWrap,
-                el('div', { style: { fontWeight: '700', marginBottom: '3px' }, textContent: 'All Historical Captures' }),
+                el('div', { style: { fontWeight: '700', marginBottom: '3px' }, textContent: 'Historical Captures' }),
                 el('div', { style: { fontSize: '11px', color: '#5f6368', marginBottom: '4px' }, textContent: 'Click any row to view that capture:' }),
                 sideUi.listWrap
             )
