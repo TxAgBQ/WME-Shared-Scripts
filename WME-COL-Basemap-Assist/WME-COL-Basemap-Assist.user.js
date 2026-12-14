@@ -1,10 +1,12 @@
 // ==UserScript==
 // @name         WME COL Basemap Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.14.01
+// @version      2026.12.14.02
 // @description  High-resolution vertical aerial basemap overlay for WME with Latest Available flight mode, true local flyover dates at map center, auto-hide outside coverage, and WME Imagery Date Assist integration. Display only.
 // @author       TxAgBQ
 // @license      MIT
+// @homepageURL  https://greasyfork.org/en/scripts/610890-wme-col-basemap-assist
+// @supportURL   https://greasyfork.org/en/scripts/610890-wme-col-basemap-assist/feedback
 // @match        https://www.waze.com/editor*
 // @match        https://www.waze.com/*/editor*
 // @match        https://beta.waze.com/editor*
@@ -20,6 +22,8 @@
 // @connect      query.cityoflewisville.com
 // @connect      us0.nearmap.com
 // @run-at       document-end
+// @updateURL    https://update.greasyfork.org/scripts/610890/WME%20COL%20Basemap%20Assist.meta.js
+// @downloadURL  https://update.greasyfork.org/scripts/610890/WME%20COL%20Basemap%20Assist.user.js
 // ==/UserScript==
 
 (function () {
@@ -27,7 +31,7 @@
 
     const SCRIPT_ID = 'wme-col-basemap-assist';
     const SCRIPT_NAME = 'WME COL Basemap Assist';
-    const SCRIPT_VERSION = '2026.12.14.01';
+    const SCRIPT_VERSION = '2026.12.14.02';
     const PROVIDER_ID = 'col-nearmap';
     const LAYER_CHECKBOX_NAME = 'COL Aerial Basemap';
     const OL_LAYER_UNIQUE_NAME = '__wme_col_basemap_assist_tiles';

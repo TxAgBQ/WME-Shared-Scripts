@@ -13,5 +13,5 @@ High-resolution vertical aerial basemap overlay for the Waze Map Editor (Product
 
 ## Setup
 
-1. Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net/).
+1. Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net/), then install from [Greasy Fork](https://greasyfork.org/en/scripts/610890-wme-col-basemap-assist).
 2. **Disable any older `WME COL Basemap` script** in Tampermonkey first so two scripts do not manage the same aerial layer at once.
