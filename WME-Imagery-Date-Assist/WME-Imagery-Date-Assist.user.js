@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Imagery Date Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.07.02
+// @version      2026.12.16.01
 // @description  Unified recency-and-quality-first overhead imagery timeline for WME using strictly legal sources (WME Google Satellite, WME PNEO, public-domain USGS/USDA NAIP, and open Copernicus Sentinel-2) on a movable bar or thin footer strip. Display only.
 // @author       TxAgBQ
 // @license      MIT
@@ -31,7 +31,7 @@
 
     const SCRIPT_ID = 'wme-imagery-date-assist';
     const SCRIPT_NAME = 'WME Imagery Date Assist';
-    const SCRIPT_VERSION = '2026.12.07.02';
+    const SCRIPT_VERSION = '2026.12.16.01';
     const LAYER_CHECKBOX_NAME = 'Imagery Date Assist';
 
     const USGS_OL_UNIQUE_NAME = '__wme_imagery_date_assist_usgs';
@@ -1306,9 +1306,10 @@
                 return;
             }
             if (prev && !ext.visible && state.mode === 'external-layer' && state.activeExternalKey === ext.key) {
-                state.mode = 'newest';
+                state.mode = 'off';
                 state.isHistoricalPin = false;
-                state.selectedIndex = chooseIndexForMode(state.timeline);
+                state.pinnedDateIso = null;
+                lastAppliedLayerKey = '';
                 saveSettings();
                 applyActiveImagerySelection();
                 return;
@@ -1348,6 +1349,21 @@
         if (elChk && Boolean(elChk.checked) !== Boolean(wantChecked)) {
             elChk.click();
         }
+    }
+
+    function isWmeNativeSatelliteVisible() {
+        const elChk = document.getElementById('layer-switcher-item_satellite_imagery');
+        if (elChk && typeof elChk.checked === 'boolean') {
+            return Boolean(elChk.checked);
+        }
+        const olMap = getOLMap();
+        if (olMap && Array.isArray(olMap.layers)) {
+            const sat = olMap.layers.find((l) => (l.name || l.uniqueName) === 'satellite_imagery');
+            if (sat && typeof sat.getVisibility === 'function') {
+                return Boolean(sat.getVisibility());
+            }
+        }
+        return true;
     }
 
     function setWmeSatelliteBaseVisible(visible) {
@@ -1400,8 +1416,49 @@
         return state.mode;
     }
 
+    function isTimelineMode(m) {
+        return m === 'newest' || m === 'sharpest';
+    }
+
+    function hideAllManagedOverlays() {
+        setUsgsLayerCapture(null);
+        setSentinel2LayerCapture(null);
+        setCustomTileLayerActive(false);
+        setExternalLayersActiveKey(null);
+        emitBus('wme-ida:select-capture', { providerId: null });
+        setMapOverlaysExtensionVisible(false);
+        setWmeAdditionalImageryVisible(false);
+    }
+
+    function syncNativeSatelliteMuteState() {
+        if (!state.barVisible) return;
+        const natVis = isWmeNativeSatelliteVisible();
+        if (!natVis && lastAppliedLayerKey !== 'native-sat:muted') {
+            applyActiveImagerySelection();
+        } else if (natVis && lastAppliedLayerKey === 'native-sat:muted') {
+            lastAppliedLayerKey = '';
+            applyActiveImagerySelection();
+        }
+    }
+
     function applyActiveImagerySelection() {
         state.mapOverlaysDetected = Boolean(state.passiveExternalLayers && (findMapOverlaysLayer() || document.getElementById('waze-map-overlay')));
+        if (!state.barVisible) {
+            if (lastAppliedLayerKey !== 'bar:hidden') {
+                lastAppliedLayerKey = 'bar:hidden';
+                hideAllManagedOverlays();
+            }
+            renderAllUi();
+            return;
+        }
+        if (!isWmeNativeSatelliteVisible()) {
+            if (lastAppliedLayerKey !== 'native-sat:muted') {
+                lastAppliedLayerKey = 'native-sat:muted';
+                hideAllManagedOverlays();
+            }
+            renderAllUi();
+            return;
+        }
         const effMode = getEffectiveMode();
 
         if (effMode === 'provider-override') {
@@ -2931,28 +2988,22 @@
     // Timeline Controls Builder (Shared by Floating Bar & Bottom Footer Strip)
     // =========================================================================
     function stepCapture(delta) {
-        if (!state.timeline.length) return;
+        if (!state.timeline.length || !isTimelineMode(state.mode) || !isWmeNativeSatelliteVisible()) return;
         const cur = state.selectedIndex >= 0 ? state.selectedIndex : state.timeline.length - 1;
         const next = Math.min(state.timeline.length - 1, Math.max(0, cur + delta));
-        state.isHistoricalPin = true;
+        const atLatest = next === state.timeline.length - 1 && state.mode === 'newest';
+        state.isHistoricalPin = !atLatest;
         state.selectedIndex = next;
-        state.pinnedDateIso = state.timeline[next].dateIso;
-        if (state.mode !== 'newest' && state.mode !== 'sharpest') {
-            state.mode = 'newest';
-            saveSettings();
-        }
+        state.pinnedDateIso = atLatest ? null : state.timeline[next].dateIso;
         applyActiveImagerySelection();
     }
 
     function selectCaptureByIndex(idx) {
-        if (idx < 0 || idx >= state.timeline.length) return;
-        state.isHistoricalPin = true;
+        if (idx < 0 || idx >= state.timeline.length || !isTimelineMode(state.mode) || !isWmeNativeSatelliteVisible()) return;
+        const atLatest = idx === state.timeline.length - 1 && state.mode === 'newest';
+        state.isHistoricalPin = !atLatest;
         state.selectedIndex = idx;
-        state.pinnedDateIso = state.timeline[idx].dateIso;
-        if (state.mode !== 'newest' && state.mode !== 'sharpest') {
-            state.mode = 'newest';
-            saveSettings();
-        }
+        state.pinnedDateIso = atLatest ? null : state.timeline[idx].dateIso;
         applyActiveImagerySelection();
     }
 
@@ -3059,7 +3110,7 @@
                 menu.style.top = `${Math.max(6, Math.round(rect.bottom + 5))}px`;
                 menu.style.bottom = 'auto';
             }
-            for (const evt of ['mousedown', 'dblclick', 'wheel', 'contextmenu']) {
+            for (const evt of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'wheel', 'contextmenu']) {
                 menu.addEventListener(evt, (ev) => ev.stopPropagation());
             }
 
@@ -3071,10 +3122,14 @@
                     onclick: (ev) => {
                         ev.stopPropagation();
                         closeOpenDropdown();
+                        if (def.value !== 'off' && !isWmeNativeSatelliteVisible()) {
+                            setWmeSatelliteBaseVisible(true);
+                        }
                         state.mode = def.value;
                         if (def.extKey) state.activeExternalKey = def.extKey;
                         state.isHistoricalPin = false;
                         state.pinnedDateIso = null;
+                        lastAppliedLayerKey = '';
                         state.selectedIndex = chooseIndexForMode(state.timeline);
                         saveSettings();
                         applyActiveImagerySelection();
@@ -3152,21 +3207,42 @@
             const newestCap = state.timeline.length ? state.timeline[state.timeline.length - 1] : null;
             const curGridKey = state.lastCenter ? `${state.lastCenter.lat.toFixed(2)},${state.lastCenter.lon.toFixed(2)}` : '';
             const googleDefaultCap = curGridKey ? googleCaptureCache.get(curGridKey) : null;
-            const simpleSrc = state.simpleToggleActive
-                ? getShortSourceAbbrev(newestCap, 'newest')
+            const effSimple = getEffectiveMode();
+            const overrideProv = effSimple === 'provider-override' ? registeredProviders.get(state.overrideProviderId) : null;
+            const nativeMutedSimple = !isWmeNativeSatelliteVisible();
+            const simpleIsOn = state.simpleToggleActive && !nativeMutedSimple;
+            const simpleSrc = simpleIsOn
+                ? (overrideProv ? String(overrideProv.sourceTag || 'AER').slice(0, 4) : getShortSourceAbbrev(newestCap, 'newest'))
                 : 'GOOG';
-            const dateStr = state.simpleToggleActive
-                ? (newestCap ? formatFixedPlainDate(newestCap.dateIso) : (state.loading ? 'Loading...' : 'No Date'))
-                : (googleDefaultCap ? formatFixedPlainDate(googleDefaultCap.dateIso) : 'WME Default');
+            const dateStr = nativeMutedSimple
+                ? 'WME Off (I)'
+                : (simpleIsOn
+                    ? (overrideProv && overrideProv.activeDateIso
+                        ? formatFixedPlainDate(overrideProv.activeDateIso)
+                        : (newestCap ? formatFixedPlainDate(newestCap.dateIso) : (state.loading ? 'Loading...' : 'No Date')))
+                    : (googleDefaultCap ? formatFixedPlainDate(googleDefaultCap.dateIso) : 'WME Default'));
             const toggleBtn = el('button', {
                 type: 'button',
-                className: `wida-simple-btn ${state.simpleToggleActive ? 'wida-simple-on' : 'wida-simple-off'}`,
-                title: state.simpleToggleActive
-                    ? `Updated Imagery ON: ${newestCap ? `${newestCap.dateIso} (${newestCap.sourceLabel})` : 'Latest'} \u2014 Click to switch to Default Waze Imagery`
-                    : `Updated Imagery OFF (showing Default Waze Imagery${googleDefaultCap ? `: ${googleDefaultCap.dateIso}` : ''}) \u2014 Click to turn ON Latest`,
+                className: `wida-simple-btn ${simpleIsOn ? 'wida-simple-on' : 'wida-simple-off'}`,
+                title: nativeMutedSimple
+                    ? 'WME Satellite Imagery is OFF (press I in WME or click here to turn ON Latest)'
+                    : (simpleIsOn
+                        ? `Updated Imagery ON: ${newestCap ? `${newestCap.dateIso} (${newestCap.sourceLabel})` : 'Latest'} \u2014 Click to switch to Default Waze Imagery`
+                        : `Updated Imagery OFF (showing Default Waze Imagery${googleDefaultCap ? `: ${googleDefaultCap.dateIso}` : ''}) \u2014 Click to turn ON Latest`),
                 onclick: () => {
-                    state.simpleToggleActive = !state.simpleToggleActive;
+                    if (nativeMutedSimple) {
+                        setWmeSatelliteBaseVisible(true);
+                        state.simpleToggleActive = true;
+                    } else {
+                        state.simpleToggleActive = !state.simpleToggleActive;
+                    }
+                    if (!state.simpleToggleActive && state.mode === 'provider-override') {
+                        state.mode = 'off';
+                        state.overrideProviderId = '';
+                    }
                     state.isHistoricalPin = false;
+                    state.pinnedDateIso = null;
+                    lastAppliedLayerKey = '';
                     state.selectedIndex = chooseIndexForMode(state.timeline);
                     saveSettings();
                     applyActiveImagerySelection();
@@ -3208,7 +3284,14 @@
         const curGridKey = state.lastCenter ? `${state.lastCenter.lat.toFixed(2)},${state.lastCenter.lon.toFixed(2)}` : '';
         const googleDefaultCap = curGridKey ? googleCaptureCache.get(curGridKey) : null;
 
-        if (state.mode === 'off') {
+        const nativeMuted = !isWmeNativeSatelliteVisible();
+
+        if (nativeMuted) {
+            headline = 'WME Off (I)';
+            resText = 'Off';
+            age = { short: 'Muted', full: 'WME Satellite Imagery is turned off (press I in WME or choose a mode to show)', tier: 'neutral' };
+            detailTip = 'WME Satellite Imagery is turned off \u2014 all imagery overlays are hidden until you press I or select an active mode.';
+        } else if (state.mode === 'off') {
             if (googleDefaultCap) {
                 headline = formatFixedPlainDate(googleDefaultCap.dateIso);
                 resText = 'WME';
@@ -3289,9 +3372,10 @@
             headline = 'No Dates';
         }
 
-        const canPrev = state.timeline.length > 1 && state.selectedIndex > 0;
-        const canNext = state.timeline.length > 1 && state.selectedIndex < state.timeline.length - 1;
-        const atLatestAuto = !state.isHistoricalPin && state.mode === 'newest';
+        const timelineInteractive = isTimelineMode(state.mode) && !nativeMuted;
+        const canPrev = timelineInteractive && state.timeline.length > 1 && state.selectedIndex > 0;
+        const canNext = timelineInteractive && state.timeline.length > 1 && state.selectedIndex < state.timeline.length - 1;
+        const atLatestAuto = !nativeMuted && !state.isHistoricalPin && state.mode === 'newest';
 
         const stepper = el('div', { className: 'wida-stepper' },
             el('button', {
@@ -3299,7 +3383,7 @@
                 className: 'wida-icon-btn',
                 textContent: '\u25C0',
                 disabled: !canPrev,
-                title: 'Step to older capture ([)',
+                title: timelineInteractive ? 'Step to older capture ([)' : 'Timeline stepping disabled while Imagery Off',
                 onclick: () => stepCapture(-1)
             }),
             el('span', { className: 'wida-date-slot', textContent: headline, title: detailTip || headline }),
@@ -3308,7 +3392,7 @@
                 className: 'wida-icon-btn',
                 textContent: '\u25B6',
                 disabled: !canNext,
-                title: 'Step to newer capture (])',
+                title: timelineInteractive ? 'Step to newer capture (])' : 'Timeline stepping disabled while Imagery Off',
                 onclick: () => stepCapture(1)
             }),
             el('button', {
@@ -3318,9 +3402,11 @@
                 disabled: !state.timeline.length || atLatestAuto,
                 title: 'Jump back to Auto: Newest capture',
                 onclick: () => {
+                    if (!isWmeNativeSatelliteVisible()) setWmeSatelliteBaseVisible(true);
                     state.mode = 'newest';
                     state.isHistoricalPin = false;
                     state.pinnedDateIso = null;
+                    lastAppliedLayerKey = '';
                     state.selectedIndex = chooseIndexForMode(state.timeline);
                     saveSettings();
                     applyActiveImagerySelection();
@@ -3386,10 +3472,13 @@
 
             const trackWrap = el('div', {
                 className: 'wida-track-wrap',
-                title: n ? `${n} dated captures (dark dot = 7cm Aerial, grey dot = 30-50cm Satellite) \u2014 drag or click to scrub across dates` : 'Loading timeline...'
+                style: timelineInteractive ? undefined : { opacity: '0.4', pointerEvents: 'none' },
+                title: !timelineInteractive
+                    ? 'Imagery Off \u2014 select a mode or click >| to scrub historical dates'
+                    : (n ? `${n} dated captures (dark dot = 7cm Aerial, grey dot = 30-50cm Satellite) \u2014 drag or click to scrub across dates` : 'Loading timeline...')
             }, trackBar, yearsRow);
 
-            if (n > 0) {
+            if (n > 0 && timelineInteractive) {
                 const scrubAt = (clientX) => {
                     const rect = trackBar.getBoundingClientRect();
                     if (!rect.width) return;
@@ -3680,13 +3769,29 @@
                 isAct,
                 `Click to view ${b.text} (${cap.sourceLabel})`,
                 () => {
-                    if (state.displayStyle === 'simple-toggle') state.displayStyle = 'full';
-                    if (idxInTimeline >= 0) {
+                    if (!isWmeNativeSatelliteVisible()) setWmeSatelliteBaseVisible(true);
+                    if (b.text === 'Google' || cap.providerId === 'wme-google-default') {
+                        if (state.displayStyle === 'simple-toggle') {
+                            state.simpleToggleActive = false;
+                        } else {
+                            state.mode = 'off';
+                        }
+                        state.isHistoricalPin = false;
+                        state.pinnedDateIso = null;
+                        lastAppliedLayerKey = '';
+                        saveSettings();
+                        applyActiveImagerySelection();
+                    } else if (idxInTimeline >= 0) {
+                        if (state.displayStyle === 'simple-toggle') state.displayStyle = 'full';
+                        if (!isTimelineMode(state.mode)) state.mode = 'newest';
+                        lastAppliedLayerKey = '';
                         saveSettings();
                         selectCaptureByIndex(idxInTimeline);
                     } else if (b.text === 'S2') {
+                        if (state.displayStyle === 'simple-toggle') state.displayStyle = 'full';
                         state.mode = 'sentinel-s2';
                         state.isHistoricalPin = false;
+                        lastAppliedLayerKey = '';
                         saveSettings();
                         applyActiveImagerySelection();
                     }
@@ -3802,10 +3907,15 @@
                 },
                 title: c.sourceLabel || '',
                 onclick: () => {
+                    if (!isWmeNativeSatelliteVisible()) setWmeSatelliteBaseVisible(true);
                     if (state.displayStyle === 'simple-toggle') {
                         state.displayStyle = 'full';
-                        saveSettings();
                     }
+                    if (!isTimelineMode(state.mode)) {
+                        state.mode = 'newest';
+                    }
+                    lastAppliedLayerKey = '';
+                    saveSettings();
                     selectCaptureByIndex(i);
                 }
             },
@@ -4061,8 +4171,9 @@
 
         sideUi.barToggle.addEventListener('change', async () => {
             state.barVisible = sideUi.barToggle.checked;
+            lastAppliedLayerKey = '';
             saveSettings();
-            renderAllUi();
+            applyActiveImagerySelection();
             try {
                 suppressCheckboxEvent = true;
                 await sdk.LayerSwitcher.setLayerCheckboxChecked({ name: LAYER_CHECKBOX_NAME, isChecked: state.barVisible });
@@ -4158,6 +4269,7 @@
             if (info.manualOverride) {
                 lastAppliedLayerKey = '';
                 if (info.active) {
+                    if (!isWmeNativeSatelliteVisible()) setWmeSatelliteBaseVisible(true);
                     state.mode = 'provider-override';
                     state.overrideProviderId = info.providerId;
                     state.isHistoricalPin = false;
@@ -4166,17 +4278,20 @@
                     applyActiveImagerySelection();
                     return;
                 }
-                if (!info.active && state.mode === 'provider-override' && state.overrideProviderId === info.providerId) {
-                    state.mode = 'newest';
+                const activeCapNow = (state.selectedIndex >= 0 && state.selectedIndex < state.timeline.length) ? state.timeline[state.selectedIndex] : null;
+                const wasShowingThisProv = (state.mode === 'provider-override' && state.overrideProviderId === info.providerId) ||
+                    (isTimelineMode(getEffectiveMode()) && activeCapNow && activeCapNow.providerId === info.providerId);
+                if (!info.active && wasShowingThisProv) {
                     state.overrideProviderId = '';
-                    saveSettings();
-                    if (state.lastCenter) {
-                        const gk = `${state.lastCenter.lat.toFixed(2)},${state.lastCenter.lon.toFixed(2)}`;
-                        const pgk = makeProviderGridKey(state.lastCenter.lat, state.lastCenter.lon);
-                        recomputeViewportFromCaches(gk, pgk);
+                    state.isHistoricalPin = false;
+                    state.pinnedDateIso = null;
+                    if (state.displayStyle === 'simple-toggle') {
+                        state.simpleToggleActive = false;
                     } else {
-                        applyActiveImagerySelection();
+                        state.mode = 'off';
                     }
+                    saveSettings();
+                    applyActiveImagerySelection();
                     return;
                 }
             } else if (state.mode === 'provider-override' && state.overrideProviderId === info.providerId) {
@@ -4275,17 +4390,57 @@
             }
         );
 
+        function isEditableKeyEvent(e) {
+            const checkNode = (node) => {
+                if (!node || typeof node !== 'object') return false;
+                if (node.isContentEditable) return true;
+                const tag = String(node.tagName || '').toUpperCase();
+                if (!tag) return false;
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+                if (/^WZ-(TEXT-INPUT|TEXTAREA|AUTOCOMPLETE|SELECT|SEARCH)/.test(tag)) return true;
+                const role = typeof node.getAttribute === 'function' ? String(node.getAttribute('role') || '').toLowerCase() : '';
+                return role === 'textbox' || role === 'combobox' || role === 'searchbox';
+            };
+            if (e && typeof e.composedPath === 'function') {
+                for (const n of e.composedPath()) {
+                    if (checkNode(n)) return true;
+                }
+            } else if (e && checkNode(e.target)) {
+                return true;
+            }
+            let act = document.activeElement;
+            let depth = 0;
+            while (act && depth++ < 6) {
+                if (checkNode(act)) return true;
+                act = act.shadowRoot ? act.shadowRoot.activeElement : null;
+            }
+            return false;
+        }
+
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 closeOpenDropdown();
                 return;
             }
-            if (!state.barVisible) return;
+            if (!state.barVisible || state.displayStyle === 'simple-toggle') return;
+            if (!isTimelineMode(getEffectiveMode()) || !isWmeNativeSatelliteVisible()) return;
             if (e.ctrlKey || e.altKey || e.metaKey) return;
-            const t = e.target;
-            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+            if (isEditableKeyEvent(e)) return;
             if (e.key === '[') stepCapture(-1);
             else if (e.key === ']') stepCapture(1);
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.key === 'i' || e.key === 'I') {
+                setTimeout(syncNativeSatelliteMuteState, 40);
+            }
+        });
+
+        document.addEventListener('click', (e) => {
+            const t = e.target;
+            if (t && typeof t.closest === 'function' && t.closest('#layer-switcher-region, .layer-switcher')) {
+                setTimeout(syncNativeSatelliteMuteState, 40);
+            }
         });
 
         window.addEventListener('resize', () => {
@@ -4323,8 +4478,9 @@
             eventHandler: (e) => {
                 if (suppressCheckboxEvent || !e || e.name !== LAYER_CHECKBOX_NAME) return;
                 state.barVisible = Boolean(e.checked);
+                lastAppliedLayerKey = '';
                 saveSettings();
-                renderAllUi();
+                applyActiveImagerySelection();
             }
         });
 
@@ -4349,6 +4505,7 @@
         setInterval(() => {
             syncWmeLayerSwitcherCollapsible();
             syncFooterAndRightDock();
+            syncNativeSatelliteMuteState();
             syncPassiveExternalLayerChanges();
             if (state.placement === 'footer-strip' && (!ui.stripHost || !document.body.contains(ui.stripHost))) {
                 renderBar();
