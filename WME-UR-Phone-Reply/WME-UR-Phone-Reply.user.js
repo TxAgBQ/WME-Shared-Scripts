@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME UR Phone Reply
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.17.03
+// @version      2026.12.17.04
 // @description  Phone-friendly Update Request panel: open a UR link and read the conversation, tap a canned reply, send it (and close it) without using WME's tiny controls.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -17,7 +17,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2026.12.17.03';
+  const VERSION = '2026.12.17.04';
   const SCRIPT_ID = 'wme-ur-phone-reply';
   const SCRIPT_NAME = 'WME UR Phone Reply';
   const SHEET_TAB = 'CustomComments';
@@ -272,44 +272,45 @@
 
   // ---------- panel ----------
   const css = `
-    #upr{position:fixed;inset:0;z-index:2147483646;background:#f2f4f7;color:#111;overflow:auto;-webkit-overflow-scrolling:touch;
-      font:17px/1.35 -apple-system,system-ui,Roboto,sans-serif;padding:10px 12px calc(24px + env(safe-area-inset-bottom))}
-    #upr *{box-sizing:border-box}
+    #upr,#upr *{box-sizing:border-box;font-family:-apple-system,system-ui,Roboto,sans-serif;-webkit-text-size-adjust:none;text-size-adjust:none}
+    #upr{position:fixed;left:0;top:0;transform-origin:0 0;z-index:2147483646;background:#f2f4f7;color:#111;overflow:auto;
+      -webkit-overflow-scrolling:touch;font-size:20px;line-height:1.35;padding:12px 14px 40px}
     #upr .bar{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
-    #upr h1{font-size:19px;margin:2px 0}
-    #upr .ver{font-size:12px;color:#667}
-    #upr .card{background:#fff;border:1px solid #d5d9e0;border-radius:12px;padding:10px 12px;margin:8px 0}
-    #upr .chip{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600;margin-left:6px}
-    #upr .open{background:#fef3c7;color:#8a5a00}#upr .closed{background:#dcfce7;color:#166534}
-    #upr .meta{font-size:14px;color:#445}
-    #upr .desc{margin-top:6px}
-    #upr .msg{border-radius:12px;padding:8px 11px;margin:6px 0;max-width:92%;word-wrap:break-word;white-space:pre-wrap}
-    #upr .msg small{display:block;font-size:12px;color:#556;margin-bottom:2px}
-    #upr .reporter{background:#fff;border:1px solid #d5d9e0}
-    #upr .system{background:#eef2ff;border:1px solid #c7d2fe}
-    #upr .editor,#upr .me{background:#dbeafe;border:1px solid #93c5fd;margin-left:auto}
-    #upr textarea{width:100%;min-height:120px;font-size:17px;line-height:1.35;font-family:inherit;padding:10px;border:1px solid #9aa3b2;border-radius:10px;background:#fff;color:#111}
-    #upr button{font-size:17px;font-weight:600;line-height:1.2;font-family:inherit;border:1px solid #1d4ed8;background:#2563eb;color:#fff;border-radius:12px;padding:14px 12px;
-      box-shadow:0 3px 0 #1e40af;margin:5px 0;width:100%;text-align:left;touch-action:manipulation}
-    #upr button:active{transform:translateY(3px);box-shadow:0 0 0 #1e40af;filter:brightness(.92)}
-    #upr button.pressed{outline:3px solid #f59e0b}
-    #upr button.alt{background:#fff;color:#1d4ed8;box-shadow:0 3px 0 #b6c2e0;border-color:#9fb2e6}
-    #upr button.alt:active{box-shadow:0 0 0 #b6c2e0}
-    #upr button.go{background:#16a34a;border-color:#15803d;box-shadow:0 3px 0 #166534;text-align:center;font-size:19px}
-    #upr button.go:active{box-shadow:0 0 0 #166534}
+    #upr h1{font-size:24px;margin:2px 0}
+    #upr .ver{font-size:15px;color:#556}
+    #upr .card{background:#fff;border:2px solid #cfd5df;border-radius:14px;padding:12px 14px;margin:10px 0}
+    #upr .urid{font-size:24px;font-weight:800}
+    #upr .chip{display:inline-block;border-radius:999px;padding:3px 14px;font-size:18px;font-weight:700;margin-left:8px;vertical-align:2px}
+    #upr .open{background:#fde68a;color:#7a4b00}#upr .closed{background:#bbf7d0;color:#14532d}
+    #upr .meta{font-size:18px;color:#334;margin-top:4px}
+    #upr .desc{margin-top:8px;font-size:21px}
+    #upr .thread{max-height:300px;overflow:auto;-webkit-overflow-scrolling:touch}
+    #upr .msg{border-radius:14px;padding:10px 14px;margin:8px 0;max-width:94%;word-wrap:break-word;white-space:pre-wrap;font-size:20px}
+    #upr .msg small{display:block;font-size:16px;color:#445;margin-bottom:3px;font-weight:600}
+    #upr .reporter{background:#fff;border:2px solid #cfd5df}
+    #upr .system{background:#e0e7ff;border:2px solid #a5b4fc}
+    #upr .editor,#upr .me{background:#bfdbfe;border:2px solid #60a5fa;margin-left:auto}
+    #upr textarea{display:block;width:100%;height:150px;font-size:21px;line-height:1.35;padding:12px;border:2px solid #8a94a6;border-radius:12px;background:#fff;color:#111}
+    #upr button{display:block;width:100%;min-height:58px;font-size:21px;font-weight:700;line-height:1.2;border:2px solid #1d4ed8;background:#2563eb;color:#fff;
+      border-radius:14px;padding:12px 14px;box-shadow:0 5px 0 #1e3a8a;margin:10px 0 12px;text-align:left;touch-action:manipulation}
+    #upr button:active{transform:translateY(5px);box-shadow:0 0 0 #1e3a8a;filter:brightness(.9)}
+    #upr button.alt{background:#fff;color:#1d4ed8;box-shadow:0 5px 0 #aab8dd;border-color:#8da2e0}
+    #upr button.alt:active{box-shadow:0 0 0 #aab8dd}
+    #upr button.pressed{background:#fef3c7;color:#7a4b00;border-color:#f59e0b;box-shadow:0 5px 0 #b97a0a}
+    #upr button.go{background:#16a34a;border-color:#15803d;box-shadow:0 5px 0 #14532d;text-align:center;font-size:23px;min-height:64px}
+    #upr button.go:active{box-shadow:0 0 0 #14532d}
     #upr button.go[disabled]{background:#94a3b8;border-color:#94a3b8;box-shadow:none}
-    #upr button.dim{opacity:.55}
-    #upr .seg{display:flex;gap:6px;margin:6px 0}
-    #upr .seg button{text-align:center;padding:11px 4px;font-size:15px;margin:0}
-    #upr .seg button.on{background:#0f172a;color:#fff;border-color:#0f172a;box-shadow:0 3px 0 #000}
-    #upr h2{font-size:15px;margin:12px 0 2px;color:#334}
-    #upr .note{font-size:15px;color:#7c2d12;background:#ffedd5;border-radius:8px;padding:6px 9px;margin:6px 0}
-    #upr .good{color:#14532d;background:#dcfce7}
-    #upr input[type=text]{width:100%;padding:10px;font-size:16px;border:1px solid #9aa3b2;border-radius:10px}
-    #upr label.row{display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-bottom:1px solid #eef0f4;font-size:16px}
-    #upr label.row input{width:22px;height:22px;flex:none;margin-top:2px}
-    #upr .fine{font-size:13px;color:#667}
-    #upr-open{position:fixed;right:10px;bottom:90px;z-index:2147483645;padding:14px;border-radius:12px;border:1px solid #1d4ed8;background:#2563eb;color:#fff;font:600 16px system-ui;box-shadow:0 3px 0 #1e40af}
+    #upr .seg{display:flex;gap:8px;margin:10px 0 4px}
+    #upr .seg button{text-align:center;padding:10px 4px;font-size:19px;margin:0 0 10px;min-height:56px}
+    #upr .seg button.on{background:#0f172a;color:#fff;border-color:#0f172a;box-shadow:0 5px 0 #000}
+    #upr h2{font-size:19px;margin:16px 0 4px;color:#223;text-transform:uppercase;letter-spacing:.03em}
+    #upr .note{font-size:19px;font-weight:600;color:#7c2d12;background:#ffedd5;border-radius:10px;padding:10px 12px;margin:8px 0}
+    #upr .note.good{color:#14532d;background:#dcfce7}
+    #upr input[type=text]{width:100%;padding:12px;font-size:20px;border:2px solid #8a94a6;border-radius:12px}
+    #upr label.row{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid #e3e6ec;font-size:20px}
+    #upr label.row input{width:30px;height:30px;flex:none;margin-top:1px}
+    #upr .fine{font-size:17px;color:#445}
+    #upr-open{position:fixed;left:0;top:0;transform-origin:0 0;z-index:2147483645;padding:16px 20px;border-radius:14px;border:2px solid #1d4ed8;background:#2563eb;color:#fff;font:700 21px -apple-system,system-ui,sans-serif;box-shadow:0 5px 0 #1e3a8a}
   `;
   document.head.append(el('style', { text: css }));
   let root = null, opener = null;
@@ -383,11 +384,11 @@
       : el('span', { class: `chip ${open ? 'open' : 'closed'}`, text: open ? 'Open' : (Number(ur.resolution) === 0 ? 'Solved' : Number(ur.resolution) === 1 ? 'Not identified' : 'Closed') });
 
     const info = el('div', { class: 'card' },
-      el('div', {}, el('b', { text: `UR ${urId}` }), statusChip),
+      el('div', {}, el('span', { class: 'urid', text: `UR ${urId}` }), statusChip),
       el('div', { class: 'meta', text: [typeName, ur.driveDate ? fmtTime(ur.driveDate) : '', ur.os || '', ur.source || ''].filter(Boolean).join(' · ') }),
       ur.description ? el('div', { class: 'desc', text: ur.description }) : el('div', { class: 'meta', text: S.loaded === false ? 'Could not read this UR. Are you signed in?' : 'No description.' }));
 
-    const thread = el('div', {}, ...(S.comments.length ? S.comments.map(c => {
+    const thread = el('div', { class: 'thread', id: 'upr-thread' }, ...(S.comments.length ? S.comments.map(c => {
       const d = describeComment(c);
       return el('div', { class: `msg ${d.role}` }, el('small', { text: `${d.who} · ${fmtTime(c.createdOn)}` }), d.text);
     }) : [el('div', { class: 'meta', text: 'No comments yet.' })]));
@@ -415,13 +416,34 @@
     root.replaceChildren(...kids.flat().filter(Boolean));
     const box = document.getElementById('upr-text');
     if (box) box.value = prevText;
+    const th = document.getElementById('upr-thread'); if (th) th.scrollTop = th.scrollHeight;
     if (keepScroll) root.scrollTop = prevScroll;
   }
+
+
+  // WME lays its page out wider than a phone, so scale the panel back up to real size.
+  function fit() {
+    if (!root) return;
+    const wide = innerWidth > innerHeight;
+    const real = wide ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+    const full = document.documentElement.clientWidth;
+    const k = Number(params.get('uprscale')) || Math.max(1, full / real);
+    root.style.width = (full / k) + 'px';
+    root.style.height = (innerHeight / k) + 'px';
+    root.style.transform = 'scale(' + k + ')';
+    if (opener) {
+      opener.style.transform = 'scale(' + k + ')';
+      opener.style.left = (full - 150 * k - 10) + 'px';
+      opener.style.top = (innerHeight - 160 * k) + 'px';
+    }
+  }
+  addEventListener('resize', () => fit());
 
   function build() {
     root = el('div', { id: 'upr' });
     opener = el('button', { id: 'upr-open', text: 'UR panel', style: 'display:none', onclick: () => { root.style.display = 'block'; opener.style.display = 'none'; } });
     document.body.append(root, opener);
+    fit();
     render();
   }
 
