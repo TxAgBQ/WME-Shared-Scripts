@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME UR Phone Reply
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.17.05
+// @version      2026.12.17.06
 // @description  Phone-friendly Update Request panel: open a UR link and read the conversation, tap a canned reply, send it (and close it) without using WME's tiny controls.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -17,7 +17,8 @@
 
 (function () {
   'use strict';
-  const VERSION = '2026.12.17.05';
+  const BANNER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAawAAAApBAMAAACb7ABAAAAAMFBMVEXV19vV17u919rU1trT1dnS1NjU1dPVxqfOz9W4xs+2lm5ih6dWWGlTNTQzNVQzMzMA0utsAAACzElEQVR4Xu2aT2jTUBzHv6+Ni+Tg2lVkoIMg6EEU6raLc0JBRMSpA/GuO5UeZKDixbIdPOitBxGHDgQPXiwJY4I4ROncYbB2lXkQrM2Y8zBHTYYH/2TNT5Is7VwHuY0k5EtbXt778fq+/fzyfikJxpIIoCJUDqArRH4H0RUigXSFiBZIX0GlFUhYIS1fKUxCPymk5Sc1aXXNQvjsLD1bsFqS7OqFr4iuMTuvTUkownwFQy3nVttdWG/7A8DuUcfpPQDplHNkttKNMa+psbCuFQg6q0okt0lULPAKTXQRLQmKIQOCrsh5WkWG9KooyXxFzJI+KCjGQ4WMnNc8tV5lsH75PDc41YF9Bx6fu1CulW8IIycAcHv4449+5s6sT9iJyoZefbx667t0uUhFD9raSkuRBV3QIRXSo3xFlGRIsqCbtAbNXlmSBcOidURPZZekmTYzynuwWs4tWgQSQAljRz+Z62XJUwvMbMiJ6JdkZxL1RdsFNz7El/pmnnrQ0zZJCCej7lyasg0o6rzNw1BrK00TpNZm7+d7Zz1vq8PExHJADehG98thEeCovNxXfGeuvUa94/NlRE2PURH1m09KQw+ud3jTFtdYVo2bS/wA+mcAbi7xFfufAaWRifrJ5xfTVlD09aEPNDANYGAav5Zvd37Tr03ib/TF+2HveWtWnjyt51g1b23wbwoZWq2IgrIiKMakuWUAeVpNZZT1qmgNZUkXM2RMIkvulyI7r00FNZ0Cqx52yrFTeLeU47NV0R7ySTm2y1HVbbvmXSO8oID+MWluGZbooNtv/cc1wgsKKK3Qlp8U0vKTQlp+UkjLTwpp+UkBpcXtugJAiwFk3kWOO0hoLfY/HWIq4lARJy1uhTbUOIxjY8zqaXSzmAoWA7R2zZmeoKlg8fbmPCym7j32lrVvfK01UWwtpp0GUF/Y/tmRermnNYPq0TnWU/wHoHUH9h9ZujQAAAAASUVORK5CYII=';
+  const VERSION = '2026.12.17.06';
   const SCRIPT_ID = 'wme-ur-phone-reply';
   const SCRIPT_NAME = 'WME UR Phone Reply';
   const SHEET_TAB = 'CustomComments';
@@ -274,67 +275,68 @@
   const css = `
     #upr,#upr *{box-sizing:border-box;font-family:-apple-system,system-ui,Roboto,sans-serif;-webkit-text-size-adjust:none;text-size-adjust:none}
     #upr{position:fixed;left:0;top:0;transform-origin:0 0;z-index:2147483646;background:#f2f4f7;color:#111;overflow:auto;
-      -webkit-overflow-scrolling:touch;font-size:20px;line-height:1.35;padding:12px 14px 40px}
+      -webkit-overflow-scrolling:touch;font-size:16px;line-height:1.35;padding:12px 14px 40px}
     #upr .bar{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
-    #upr h1{font-size:24px;margin:2px 0}
-    #upr .ver{font-size:15px;color:#556}
+    #upr h1{font-size:19px;margin:2px 0}
+    #upr .ver{font-size:12px;color:#556}
     #upr .card{background:#fff;border:2px solid #cfd5df;border-radius:14px;padding:12px 14px;margin:10px 0}
-    #upr .urid{font-size:24px;font-weight:800}
-    #upr .chip{display:inline-block;border-radius:999px;padding:3px 14px;font-size:18px;font-weight:700;margin-left:8px;vertical-align:2px}
+    #upr .urid{font-size:19px;font-weight:800}
+    #upr .chip{display:inline-block;border-radius:999px;padding:3px 14px;font-size:14px;font-weight:700;margin-left:8px;vertical-align:2px}
     #upr .open{background:#fde68a;color:#7a4b00}#upr .closed{background:#bbf7d0;color:#14532d}
-    #upr .meta{font-size:18px;color:#334;margin-top:4px}
-    #upr .desc{margin-top:8px;font-size:21px}
+    #upr .meta{font-size:14px;color:#334;margin-top:4px}
+    #upr .desc{margin-top:8px;font-size:16px}
     #upr .thread{max-height:300px;overflow:auto;-webkit-overflow-scrolling:touch}
-    #upr .msg{border-radius:14px;padding:10px 14px;margin:8px 0;max-width:94%;word-wrap:break-word;white-space:pre-wrap;font-size:20px}
-    #upr .msg small{display:block;font-size:16px;color:#445;margin-bottom:3px;font-weight:600}
+    #upr .msg{border-radius:14px;padding:10px 14px;margin:8px 0;max-width:94%;word-wrap:break-word;white-space:pre-wrap;font-size:16px}
+    #upr .msg small{display:block;font-size:12px;color:#445;margin-bottom:3px;font-weight:600}
     #upr .reporter{background:#fff;border:2px solid #cfd5df}
     #upr .system{background:#e0e7ff;border:2px solid #a5b4fc}
     #upr .editor,#upr .me{background:#bfdbfe;border:2px solid #60a5fa;margin-left:auto}
-    #upr textarea{display:block;width:100%;height:150px;font-size:21px;line-height:1.35;padding:12px;border:2px solid #8a94a6;border-radius:12px;background:#fff;color:#111}
-    #upr button{display:block;width:100%;min-height:58px;font-size:21px;font-weight:700;line-height:1.2;border:2px solid #1d4ed8;background:#2563eb;color:#fff;
+    #upr textarea{display:block;width:100%;height:110px;font-size:16px;line-height:1.35;padding:12px;border:2px solid #8a94a6;border-radius:12px;background:#fff;color:#111}
+    #upr button{display:block;width:100%;min-height:46px;font-size:16px;font-weight:700;line-height:1.2;border:2px solid #1d4ed8;background:#2563eb;color:#fff;
       border-radius:14px;padding:12px 14px;box-shadow:0 5px 0 #1e3a8a;margin:10px 0 12px;text-align:left;touch-action:manipulation}
     #upr button:active{transform:translateY(5px);box-shadow:0 0 0 #1e3a8a;filter:brightness(.9)}
     #upr button.alt{background:#fff;color:#1d4ed8;box-shadow:0 5px 0 #aab8dd;border-color:#8da2e0}
     #upr button.alt:active{box-shadow:0 0 0 #aab8dd}
     #upr button.pressed{background:#fef3c7;color:#7a4b00;border-color:#f59e0b;box-shadow:0 5px 0 #b97a0a}
-    #upr button.go{background:#16a34a;border-color:#15803d;box-shadow:0 5px 0 #14532d;text-align:center;font-size:23px;min-height:64px}
+    #upr button.go{background:#16a34a;border-color:#15803d;box-shadow:0 5px 0 #14532d;text-align:center;font-size:18px;min-height:51px}
     #upr button.go:active{box-shadow:0 0 0 #14532d}
     #upr button.go[disabled]{background:#94a3b8;border-color:#94a3b8;box-shadow:none}
     #upr .seg{display:flex;gap:8px;margin:10px 0 4px}
-    #upr .seg button{text-align:center;padding:10px 4px;font-size:19px;margin:0 0 10px;min-height:56px}
+    #upr .seg button{text-align:center;padding:10px 4px;font-size:15px;margin:0 0 10px;min-height:45px}
     #upr .seg button.on{background:#0f172a;color:#fff;border-color:#0f172a;box-shadow:0 5px 0 #000}
-    #upr h2{font-size:19px;margin:16px 0 4px;color:#223;text-transform:uppercase;letter-spacing:.03em}
-    #upr .note{font-size:19px;font-weight:600;color:#7c2d12;background:#ffedd5;border-radius:10px;padding:10px 12px;margin:8px 0}
+    #upr h2{font-size:15px;margin:16px 0 4px;color:#223;text-transform:uppercase;letter-spacing:.03em}
+    #upr .note{font-size:15px;font-weight:600;color:#7c2d12;background:#ffedd5;border-radius:10px;padding:10px 12px;margin:8px 0}
     #upr .note.good{color:#14532d;background:#dcfce7}
-    #upr input[type=text]{width:100%;padding:12px;font-size:20px;border:2px solid #8a94a6;border-radius:12px}
-    #upr label.row{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid #e3e6ec;font-size:20px}
+    #upr input[type=text]{width:100%;padding:12px;font-size:16px;border:2px solid #8a94a6;border-radius:12px}
+    #upr label.row{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid #e3e6ec;font-size:16px}
     #upr label.row input{width:30px;height:30px;flex:none;margin-top:1px}
-    #upr .fine{font-size:17px;color:#445}
+    #upr .fine{font-size:13px;color:#445}
     #upr{padding:0 0 40px}
     #upr > *:not(.hdr):not(.sec):not(.ur-head){margin-left:14px;margin-right:14px}
     #upr > button, #upr > .seg, #upr > textarea{width:calc(100% - 28px)}
-    #upr .hdr{display:flex;justify-content:space-between;align-items:center;background:#d3d6db;color:#222;font-size:23px;font-weight:700;padding:14px 16px;border-bottom:2px solid #b8bcc4}
-    #upr .hdr .ver{font-size:14px;font-weight:500;color:#555}
+    #upr .hdr{position:relative;line-height:0;background:#d5d7db}
+    #upr .hdr img{display:block;width:100%;height:auto}
+    #upr .hdr .ver{position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:11px;line-height:1;color:#555}
     #upr .ur-head{background:#fff;padding:12px 16px 8px}
-    #upr .ur-type{font-size:25px;font-weight:800;margin-bottom:6px}
-    #upr .ur-line{font-size:19px;color:#333;margin:3px 0}
+    #upr .ur-type{font-size:20px;font-weight:800;margin-bottom:6px}
+    #upr .ur-line{font-size:15px;color:#333;margin:3px 0}
     #upr .ur-line a{color:#1565c0;font-weight:700;text-decoration:none}
     #upr .sec{background:#fff}
     #upr .secbar{display:flex;justify-content:space-between;align-items:center;background:#e9ebee;border-top:2px solid #c9cdd3;border-bottom:2px solid #c9cdd3;
-      padding:11px 16px;font-size:20px;font-weight:700;color:#222;touch-action:manipulation}
+      padding:11px 16px;font-size:16px;font-weight:700;color:#222;touch-action:manipulation}
     #upr .secbar .count{color:#d32f2f}
-    #upr .secbar .chev{font-size:26px;line-height:1}
+    #upr .secbar .chev{font-size:20px;line-height:1}
     #upr .secbody{padding:10px 16px}
-    #upr .desc{font-size:21px}
+    #upr .desc{font-size:16px}
     #upr .chips{display:flex;flex-wrap:wrap;gap:10px}
-    #upr .pill{border:2px solid #aab0ba;border-radius:10px;padding:8px 14px;font-size:19px;background:#fff;color:#222}
+    #upr .pill{border:2px solid #aab0ba;border-radius:10px;padding:8px 14px;font-size:15px;background:#fff;color:#222}
     #upr .pill.hot{border-color:#e08a00;background:#fff3dc;font-weight:700}
     #upr .dcard{background:#fff;border:2px solid #cfd5df;border-radius:10px;padding:10px 12px;margin:8px 0}
     #upr .dcard.me,#upr .dcard.editor{background:#eaf3ff;border-color:#9ec5f5}
     #upr .dcard.system{background:#eef0ff;border-color:#b6bdf0}
-    #upr .dname{font-size:21px}
-    #upr .ddate{font-size:16px;color:#667}
-    #upr .dtext{font-size:20px;white-space:pre-wrap;word-wrap:break-word;margin-top:3px}
+    #upr .dname{font-size:16px}
+    #upr .ddate{font-size:12px;color:#667}
+    #upr .dtext{font-size:16px;white-space:pre-wrap;word-wrap:break-word;margin-top:3px}
     #upr-open{position:fixed;left:0;top:0;transform-origin:0 0;z-index:2147483645;padding:16px 20px;border-radius:14px;border:2px solid #1d4ed8;background:#2563eb;color:#fff;font:700 21px -apple-system,system-ui,sans-serif;box-shadow:0 5px 0 #1e3a8a}
   `;
   document.head.append(el('style', { text: css }));
@@ -492,7 +494,7 @@
     const sdkLine = S.sdkReady ? '' : (S.sdkError ? `WME did not finish loading: ${S.sdkError}` : 'WME is still loading in the background. You can type now; sending waits for it.');
 
     const kids = [
-      el('div', { class: 'hdr' }, el('span', { text: 'Update request' }), el('span', { class: 'ver', text: `v${VERSION}` })),
+      el('div', { class: 'hdr' }, el('img', { src: BANNER, alt: 'Update request' }), el('span', { class: 'ver', text: `v${VERSION}` })),
       head, desc, settings, discussion,
       el('h2', { text: 'Your reply' }),
       el('textarea', { id: 'upr-text', placeholder: 'Type a reply or tap a canned one below' }),
