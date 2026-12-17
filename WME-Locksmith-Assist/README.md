@@ -1,4 +1,4 @@
-# WME Locksmith Apprentice
+# WME Locksmith Assist
 
 A companion to [WME Locksmith](https://greasyfork.org/en/scripts/386773-wme-locksmith) for editors who can't lock everything back up themselves. It builds a ready-to-paste Discord post for each lock level above yours, so someone with that level can relock.
 
@@ -13,7 +13,7 @@ It can also relock the segments you're allowed to edit, when you press the butto
 ## How to use it
 
 1. Go to the area that needs relocking and wait for Locksmith to load its standards.
-2. In the Locksmith Apprentice tab, tick **Detect segments above my rank** (it is the same setting as Locksmith's).
+2. In the Locksmith Assist tab, tick **Detect segments above my rank** (it is the same setting as Locksmith's).
 3. Click the floating app icon.
 4. Press **Copy** on a level and paste it into Discord. Repeat for the other levels.
 5. Press **Relock** to fix the ones at or below your level, or **Lower** for overlocked ones you're allowed to edit. Check the map, then Save or Undo. An overlocked segment above your level gets a **Copy** button instead, so someone else can lower it.
