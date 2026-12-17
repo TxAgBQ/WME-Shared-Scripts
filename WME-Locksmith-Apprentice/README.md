@@ -6,7 +6,7 @@ A companion to [WME Locksmith](https://greasyfork.org/en/scripts/386773-wme-lock
 :lock4: CityName <permalink to the segments>
 ```
 
-It never changes or saves a segment.
+It can also relock the segments you're allowed to edit, when you press the button. It never saves.
 
 **Requires WME Locksmith** to be installed.
 
@@ -16,6 +16,11 @@ It never changes or saves a segment.
 2. In the Locksmith Apprentice tab, tick **Detect segments above my rank** (it is the same setting as Locksmith's).
 3. Click the floating app icon.
 4. Press **Copy** on a level and paste it into Discord. Repeat for the other levels.
+5. Press **Relock** to fix the ones at or below your level, or **Lower** for overlocked ones you're allowed to edit. Check the map, then Save or Undo. An overlocked segment above your level gets a **Copy** button instead, so someone else can lower it.
+
+Overlocked rows are listed first. The large lock on each row is the level the segment should end up at. Overlocked rows also show a small lock with the level it's at now.
+
+Point at a row to flash its segments: red needs locking up, aqua is overlocked.
 
 The floating button can be dragged anywhere and minimized to the right side of the map.
 
@@ -30,7 +35,7 @@ The floating button can be dragged anywhere and minimized to the right side of t
 - Only segments on screen are checked, and Locksmith stops at 150.
 - Segments with no street set are skipped by Locksmith, so they are not listed.
 - Test area: in the city Jm6087TestBed, everyone is treated as L2.
-- The badge on the button counts under-locked segments, including ones you can lock yourself.
+- The badge on the button counts every segment Locksmith says needs adjusting.
 
 ## Thanks
 

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WME Locksmith Apprentice
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.17.05
-// @description  Companion to WME Locksmith: builds ready-to-paste Discord relock posts, one per lock level above your own. Changes no segments.
+// @version      2026.12.17.11
+// @description  Companion to WME Locksmith: builds ready-to-paste Discord relock posts, one per lock level above your own, and can relock the rest for you. Never saves.
 // @author       TxAgBQ
 // @license      MIT
 // @match        https://www.waze.com/editor*
@@ -23,6 +23,7 @@
  * How it works (WME SDK only; Locksmith itself is not modified):
  * When you open the panel it presses Locksmith's Scan, then presses Locksmith's Lock All as a "dry run":
  * while that click runs, the SDK's updateSegment only records what Locksmith wanted to do and changes nothing.
+ * Segments change only when you press a Relock or Lower button, and nothing is ever saved.
  * Test area: segments in the city Jm6087TestBed treat every user as an L2. Everywhere else your own rank is used.
  */
 (async function () {
@@ -35,6 +36,13 @@
     const STANDARDS = ['Street', 'PS', 'MinH', 'MajH', 'Rmp', 'Fwy'].map((n) => 'lsLock' + n + 'Select');
     const LEVELS = [1, 2, 3, 4, 5, 6];
     const TEST_AREA = { city: 'jm6087testbed', level: 2 };
+    // roadType: [label, background, text] matching WME's road type buttons
+    const TYPES = {
+        1: ['St', '#ffffeb'], 2: ['PS', '#f0ea58'], 3: ['Fwy', '#c577d2'], 4: ['Rmp', '#b3bfb3'], 6: ['MH', '#45b8d1'],
+        7: ['mH', '#69bf88'], 8: ['OR', '#e0d5c1'], 17: ['PR', '#beba6c'], 18: ['RR', '#c62925', '#fff'], 19: ['Rwy', '#fff'],
+        20: ['PLR', '#ababab'], 22: ['Alley', '#e0e0e0'],
+    };
+    const FLASH = { red: '#ff0000', aqua: '#00ffff' };
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     const store = {
@@ -63,9 +71,9 @@
         return node;
     }
 
-    const lockSvg = (level, size) => '<svg viewBox="0 0 24 26" width="' + size + '" height="' + Math.round(size * 26 / 24) + '" aria-hidden="true">' +
-        '<path d="M6.5 12V8a5.5 5.5 0 0 1 11 0v4" fill="none" stroke="#c8102e" stroke-width="3"/>' +
-        '<rect x="2" y="11" width="20" height="14" rx="3" fill="#c8102e"/>' +
+    const lockSvg = (level, size, color = '#c8102e') => '<svg viewBox="0 0 24 26" width="' + size + '" height="' + Math.round(size * 26 / 24) + '" aria-hidden="true">' +
+        '<path d="M6.5 12V8a5.5 5.5 0 0 1 11 0v4" fill="none" stroke="' + color + '" stroke-width="3"/>' +
+        '<rect x="2" y="11" width="20" height="14" rx="3" fill="' + color + '"/>' +
         (level ? '<text x="12" y="22.5" text-anchor="middle" font-size="12" font-weight="700" font-family="Arial" fill="#fff">' + Number(level) + '</text>' : '') +
         '</svg>';
 
@@ -92,7 +100,10 @@
     .wlapp-head span{flex:1}
     .wlapp-row{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #f0f1f2}
     .wlapp-row span{flex:1}
-    .wlapp-row small{display:block;color:#5f6368}
+    .wlapp-row small{display:flex;flex-wrap:wrap;align-items:center;gap:3px 8px;margin-top:3px;color:#5f6368}
+    .wlapp-row .wlapp-type{display:inline-flex;align-items:center;gap:3px;flex:none}
+    .wlapp-chip{box-sizing:border-box;min-width:30px;padding:0 6px;border:1px solid rgba(0,0,0,.45);border-radius:10px;color:#000;
+      font-size:11px;font-weight:700;line-height:17px;text-align:center}
     .wlapp-copy{border:1px solid #1a73e8;background:#1a73e8;color:#fff;border-radius:16px;padding:5px 14px;cursor:pointer;font-weight:600;min-width:86px}
     .wlapp-copy.done{background:#1e8e3e;border-color:#1e8e3e}
     .wlapp-msg{padding:10px 12px}
@@ -101,8 +112,8 @@
     .wlapp-main:hover,.wlapp-copy:hover{box-shadow:0 2px 6px rgba(0,0,0,.35)}
     .wlapp-main:active,.wlapp-fab:active,.wlapp-x:active,.wlapp-copy:active,.wlapp-pressed{box-shadow:inset 0 3px 7px rgba(0,0,0,.55)!important;transform:translateY(1px)}
     .wlapp-tab{padding:2px 0}
-    .wlapp-title{display:flex;align-items:center;gap:8px;margin-bottom:12px}
-    .wlapp-title img{width:40px;height:40px;border-radius:9px}
+    .wlapp-title{display:flex;flex-direction:column;align-items:center;gap:6px;margin-bottom:12px;text-align:center}
+    .wlapp-title img{width:96px;height:96px;border-radius:20px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
     .wlapp-title b{display:block;font-size:14px}
     .wlapp-title small{color:#5f6368}
     .wlapp-card{border:1px solid #e0e3e6;border-radius:10px;padding:8px 10px;margin-bottom:10px}
@@ -119,9 +130,22 @@
     const byId = (id) => document.getElementById(id);
     const locksmithReady = () => !!byId(IDS.lockAll) && !!byId(IDS.scan) &&
         STANDARDS.every((id) => { const s = byId(id); return !!s && s.value !== '' && s.value !== 'Auto'; });
-    const underCount = () => [...document.querySelectorAll('.ls-Seg-Quantity-Low')].reduce((n, e) => n + (parseInt(e.textContent, 10) || 0), 0);
+    const total = (selector) => [...document.querySelectorAll(selector)].reduce((n, e) => n + (parseInt(e.textContent, 10) || 0), 0);
+    const underCount = () => total('.ls-Seg-Quantity-Low');
+    const overCount = () => total('.ls-Seg-Quantity-High');
 
-    // Returns [{id, level, current}] for every segment Locksmith's Lock All would raise. Writes nothing.
+    // Locksmith shows a result popup after Lock All, sometimes again about half a second later.
+    let quietUntil = 0;
+    function watchPopups() {
+        new MutationObserver(() => {
+            if (Date.now() > quietUntil) return;
+            document.querySelectorAll('.toast-wazedev:not(.wlapp-nopopup)').forEach((t) => {
+                if (/Locked \d+ segments|No segments out of standards/.test(t.textContent)) t.classList.add('wlapp-nopopup');
+            });
+        }).observe(document.body, { childList: true, subtree: true });
+    }
+
+    // Returns every segment Locksmith's Lock All would raise or lower. Writes nothing.
     async function dryRun() {
         const P = Object.getPrototypeOf(sdk.DataModel.Segments);
         const orig = { getAll: P.getAll, update: P.updateSegment, perm: P.hasPermissions };
@@ -135,12 +159,7 @@
 
         // 2. Lock All with writes blocked. click() runs Locksmith's handler to completion before it returns.
         const wanted = new Map();
-        const popups = new MutationObserver(() => {
-            document.querySelectorAll('.toast-wazedev').forEach((t) => {
-                if (/Locked \d+ segments|No segments out of standards/.test(t.textContent)) t.classList.add('wlapp-nopopup');
-            });
-        });
-        popups.observe(document.body, { childList: true, subtree: true });
+        quietUntil = Date.now() + 4000; // hide the result popups this run causes, including late ones
         P.updateSegment = function (a) { if (a && a.lockRank !== undefined) wanted.set(a.segmentId, a.lockRank + 1); };
         P.hasPermissions = function () { return true; }; // so segments above your rank are listed too
         try {
@@ -150,7 +169,6 @@
             P.hasPermissions = orig.perm;
         }
         await sleep(400);
-        popups.disconnect();
         byId(IDS.scan).click(); // Locksmith thinks it locked them, so rescan to restore its counts and highlights
 
         if ((await sdk.Editing.getUnsavedChangesCount()) !== unsavedBefore) {
@@ -159,7 +177,8 @@
         const list = [];
         for (const [id, level] of wanted) {
             const seg = await sdk.DataModel.Segments.getById({ segmentId: id });
-            if (seg && level > seg.lockRank + 1) list.push({ id, level, seg });
+            const current = seg ? (seg.lockRank ?? 0) + 1 : 0;
+            if (seg && level !== current) list.push({ id, level, current, seg });
         }
         return list;
     }
@@ -203,6 +222,45 @@
         }
     }
 
+    // ---------- Flashing the segments of the row under the mouse ----------
+    let flashTimer = null;
+    const flashLayer = (color) => 'wlapp-flash-' + color;
+
+    async function buildLayers() {
+        for (const [color, hex] of Object.entries(FLASH)) {
+            await sdk.Map.addLayer({
+                layerName: flashLayer(color),
+                styleRules: [{ style: { strokeColor: hex, strokeWidth: 18, strokeOpacity: 0.85, strokeLinecap: 'round' } }],
+            });
+        }
+    }
+
+    async function stopFlash() {
+        clearInterval(flashTimer);
+        flashTimer = null;
+        for (const color of Object.keys(FLASH)) await sdk.Map.removeAllFeaturesFromLayer({ layerName: flashLayer(color) });
+    }
+
+    let flashRun = 0;
+    async function flash(items, color) {
+        const run = ++flashRun;
+        await stopFlash();
+        if (run !== flashRun || !items) return;
+        const layerName = flashLayer(color);
+        await sdk.Map.addFeaturesToLayer({
+            layerName,
+            features: items.map((i) => ({ type: 'Feature', id: 'wlapp-' + i.id, geometry: i.seg.geometry, properties: {} })),
+        });
+        await sdk.Map.setLayerVisibility({ layerName, visibility: true });
+        if (run !== flashRun) return;
+        let on = true;
+        clearInterval(flashTimer);
+        flashTimer = setInterval(() => {
+            on = !on;
+            sdk.Map.setLayerVisibility({ layerName, visibility: on });
+        }, 300);
+    }
+
     // ---------- Floating button and drop-down panel ----------
     const ui = {};
     let busy = false;
@@ -232,10 +290,83 @@
         placePop();
     }
 
-    async function refresh() {
+    // A count and a road type button for each type in the row. Overlocked rows also show the current lock.
+    function typeChips(items, showCurrent) {
+        const groups = new Map();
+        for (const i of items) {
+            const current = showCurrent ? i.current : 0;
+            const key = i.seg.roadType + ':' + current;
+            const g = groups.get(key) || { type: i.seg.roadType, current, count: 0 };
+            g.count++;
+            groups.set(key, g);
+        }
+        const box = el('small');
+        for (const { type, current, count } of groups.values()) {
+            const [name, background, color] = TYPES[type] || ['Other', '#fff'];
+            const chip = el('span', 'wlapp-chip', name);
+            chip.style.background = background;
+            if (color) chip.style.color = color;
+            const group = el('span', 'wlapp-type', String(count));
+            group.appendChild(chip);
+            if (current) {
+                const lock = el('i');
+                lock.innerHTML = lockSvg(current, 18, '#00a3b4'); // static markup and a number
+                lock.title = 'Locked at L' + current + ' now';
+                group.appendChild(lock);
+            }
+            box.appendChild(group);
+        }
+        return box;
+    }
+
+    function addRow(items, color, iconLevel, title, buttonText, onClick) {
+        const row = el('div', 'wlapp-row');
+        const icon = el('i');
+        icon.innerHTML = lockSvg(iconLevel, 26, FLASH[color] === FLASH.aqua ? '#00a3b4' : '#c8102e'); // static markup
+        const label = el('span', '', title);
+        label.appendChild(typeChips(items, color === 'aqua'));
+        row.append(icon, label);
+        if (buttonText) {
+            const b = el('button', 'wlapp-copy', buttonText);
+            b.type = 'button';
+            b.addEventListener('click', () => onClick(b));
+            row.appendChild(b);
+        }
+        row.addEventListener('mouseenter', () => flash(items, color));
+        row.addEventListener('mouseleave', () => flash(null));
+        ui.body.appendChild(row);
+    }
+
+    // Changes the locks the way Locksmith would. Never saves.
+    async function applyLocks(items) {
+        if (busy) return;
+        busy = true;
+        let done = 0;
+        let failed = 0;
+        try {
+            await flash(null);
+            for (const item of items) {
+                try {
+                    if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: item.id }))) { failed++; continue; }
+                    await sdk.DataModel.Segments.updateSegment({ segmentId: item.id, lockRank: item.level - 1 });
+                    done++;
+                } catch (e) {
+                    console.warn('[' + NAME + ']', item.id, e);
+                    failed++;
+                }
+            }
+        } finally {
+            busy = false;
+        }
+        await refresh('Changed ' + done + (done === 1 ? ' segment' : ' segments') + '. Not saved yet: check the map, then Save or Undo.' +
+            (failed ? ' ' + failed + " couldn't be changed." : ''));
+    }
+
+    async function refresh(notice) {
         if (busy) return;
         busy = true;
         ui.pop.classList.remove('wlapp-hidden');
+        flash(null);
         ui.body.textContent = '';
         try {
             if (!locksmithReady()) {
@@ -246,48 +377,55 @@
             const rank = (await sdk.State.getUserInfo()).rank;
             const ownLevel = rank + 1;
             const all = await dryRun();
-            let testing = false;
-            for (const item of all) {
-                item.city = await cityName([item]);
-                const inTestArea = item.city.toLowerCase() === TEST_AREA.city;
-                testing = testing || inTestArea;
-                item.myLevel = inTestArea ? TEST_AREA.level : ownLevel;
-            }
+            for (const item of all) item.city = await cityName([item]);
+            // One segment in the test city puts the whole check in test mode, so segments with no city (ramps) count too.
+            const testing = all.some((i) => i.city.toLowerCase() === TEST_AREA.city);
             const myLevel = testing ? TEST_AREA.level : ownLevel;
-            const above = all.filter((i) => i.level > i.myLevel);
+            const raise = all.filter((i) => i.level > i.current);
+            const lower = all.filter((i) => i.level < i.current);
+            const above = raise.filter((i) => i.level > myLevel);
+            const mine = raise.filter((i) => i.level <= myLevel);
+            const areaCity = all.find((i) => i.city)?.city || '';
             ui.body.textContent = '';
+            if (typeof notice === 'string') message(notice, 'green');
             if (testing) message('Test area: treating you as L' + TEST_AREA.level + ' here.', 'grey');
             const box = byId(IDS.rank);
             if (box && !box.checked && ownLevel < 6) {
                 message('"Detect segments above my rank" is off, so higher locks may be missing.', 'orange');
             }
-            for (const level of LEVELS) {
-                const items = above.filter((i) => i.level === level);
-                if (!items.length) continue;
-                const city = items.find((i) => i.city)?.city || '';
+            // A row whose button copies a Discord post asking for these segments to be locked to this level
+            const copyRow = (items, color, level, prefix) => {
+                const city = items.find((i) => i.city)?.city || areaCity;
                 const link = permalink(items);
-                const row = el('div', 'wlapp-row');
-                const icon = el('i');
-                icon.innerHTML = lockSvg(level, 26); // static markup and a number
-                const label = el('span', '', city || 'No city');
-                label.appendChild(el('small', '', items.length + (items.length === 1 ? ' segment' : ' segments')));
-                const button = el('button', 'wlapp-copy', 'Copy');
-                button.type = 'button';
-                button.addEventListener('click', async () => {
+                addRow(items, color, level, prefix + (city || 'No city'), 'Copy', async (b) => {
                     try {
                         await copy(postText(level, city, link));
-                        button.textContent = 'Copied ✓';
-                        button.classList.add('done');
-                    } catch (e) { button.textContent = 'Failed'; }
+                        b.textContent = 'Copied ✓';
+                        b.classList.add('done');
+                    } catch (e) { b.textContent = 'Failed'; }
                 });
-                row.append(icon, label, button);
-                ui.body.appendChild(row);
+            };
+            const at = (list, level) => list.filter((i) => i.level === level);
+            // Overlocked first. You can lower it only if its current lock is within your level.
+            for (const level of LEVELS) {
+                const items = at(lower, level);
+                const fix = items.filter((i) => i.current <= myLevel);
+                const ask = items.filter((i) => i.current > myLevel);
+                if (fix.length) addRow(fix, 'aqua', level, 'Overlocked', 'Lower ' + fix.length, () => applyLocks(fix));
+                if (ask.length) copyRow(ask, 'aqua', level, 'Overlocked: ');
             }
-            const mine = all.length - above.length;
-            if (!above.length) message('Nothing above L' + myLevel + ' needs relocking on screen.', 'green');
-            if (mine) message(mine + (mine === 1 ? ' segment is' : ' segments are') + ' at or below your level. Lock All can handle ' + (mine === 1 ? 'it.' : 'them.'), 'grey');
+            // Then what you can relock yourself
+            for (const level of LEVELS) {
+                const fix = at(mine, level);
+                if (fix.length) addRow(fix, 'red', level, 'You can relock', 'Relock ' + fix.length, () => applyLocks(fix));
+            }
+            // Then what needs someone with a higher level
+            for (const level of LEVELS) {
+                const items = at(above, level);
+                if (items.length) copyRow(items, 'red', level, '');
+            }
+            if (!all.length) message('Nothing on screen needs relocking.', 'green');
             if (underCount() >= 150) message('Locksmith stops at 150, so scan again after these are fixed.', 'orange');
-            ui.levels = new Set(above.map((i) => i.level)).size;
             placePop();
         } catch (e) {
             console.warn('[' + NAME + ']', e);
@@ -298,10 +436,15 @@
         }
     }
 
+    function closePop() {
+        ui.pop.classList.add('wlapp-hidden');
+        flash(null);
+    }
+
     function setMinimized(flag) {
         ui.bar.classList.toggle('wlapp-hidden', flag);
         ui.fab.classList.toggle('wlapp-hidden', !flag);
-        if (flag) ui.pop.classList.add('wlapp-hidden');
+        if (flag) closePop();
         store.set('minimized', flag);
         if (!flag) placeBar(ui.bar.offsetLeft, ui.bar.offsetTop);
     }
@@ -342,10 +485,10 @@
 
         main.addEventListener('click', () => {
             if (ui.pop.classList.contains('wlapp-hidden')) refresh();
-            else ui.pop.classList.add('wlapp-hidden');
+            else closePop();
         });
-        again.addEventListener('click', refresh);
-        close.addEventListener('click', () => ui.pop.classList.add('wlapp-hidden'));
+        again.addEventListener('click', () => refresh());
+        close.addEventListener('click', closePop);
         min.addEventListener('click', () => setMinimized(true));
         ui.fab.addEventListener('click', () => setMinimized(false));
 
@@ -365,9 +508,9 @@
         window.addEventListener('resize', () => {
             if (!ui.bar.classList.contains('wlapp-hidden')) placeBar(ui.bar.offsetLeft, ui.bar.offsetTop);
         });
-        // Badge: Locksmith's own under-locked segment count.
+        // Badge: every segment Locksmith says needs adjusting, under-locked and over-locked.
         setInterval(() => {
-            const n = locksmithReady() ? underCount() : 0;
+            const n = locksmithReady() ? underCount() + overCount() : 0;
             for (const node of [main, ui.fab]) {
                 const badge = node.querySelector('.wlapp-badge');
                 if (badge.textContent !== String(n || '')) badge.textContent = String(n || '');
@@ -459,6 +602,8 @@
     const style = el('style');
     style.textContent = CSS;
     document.head.appendChild(style);
+    watchPopups();
+    await buildLayers();
     buildFloating();
     await buildTab();
 })();
