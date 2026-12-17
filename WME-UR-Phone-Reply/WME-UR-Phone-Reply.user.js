@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME UR Phone Reply
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.17.01
+// @version      2026.12.17.02
 // @description  Phone-friendly Update Request panel: open a UR link and read the conversation, tap a canned reply, send it (and close it) without using WME's tiny controls.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -17,7 +17,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2026.12.17.01';
+  const VERSION = '2026.12.17.02';
   const SCRIPT_ID = 'wme-ur-phone-reply';
   const SCRIPT_NAME = 'WME UR Phone Reply';
   const SHEET_TAB = 'CustomComments';
@@ -49,6 +49,7 @@
   const el = (tag, props = {}, ...kids) => {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(props)) {
+      if (v === null || v === undefined || v === false) continue;
       if (k === 'class') n.className = v;
       else if (k === 'text') n.textContent = v;
       else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
@@ -257,7 +258,8 @@
         await withTimeout(api.updateResolutionState({ mapUpdateRequestId: urId, resolutionState: S.state }), 6000, 'comment sent, but closing timed out');
       }
       const closed = S.state !== 'open';
-      box.value = '';
+      const cur = document.getElementById('upr-text');
+      if (cur) cur.value = '';
       S.chosen = null; S.state = 'open';
       await loadUr();
       S.busy = false; S.noteGood = true; S.note = closed ? 'Sent and closed.' : 'Sent.';
