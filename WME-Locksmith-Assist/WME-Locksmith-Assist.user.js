@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Locksmith Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.17.13
+// @version      2026.12.17.14
 // @description  Companion to WME Locksmith: builds ready-to-paste Discord relock posts, one per lock level above your own, and can relock the rest for you. Never saves.
 // @author       TxAgBQ
 // @license      MIT
@@ -459,7 +459,7 @@
         ui.bar = el('div', 'wlsa-ui wlsa-bar');
         const grip = el('span', 'wlsa-grip', '⋮');
         grip.title = 'Drag to move';
-        const main = button('wlsa-main', APP_IMG + '<span class="wlsa-badge"></span>', 'Discord relock posts');
+        const main = button('wlsa-main', APP_IMG + '<span class="wlsa-badge"></span>', NAME);
         const min = button('wlsa-x', '−', 'Minimize to the right side');
         ui.bar.append(grip, main, min);
 
