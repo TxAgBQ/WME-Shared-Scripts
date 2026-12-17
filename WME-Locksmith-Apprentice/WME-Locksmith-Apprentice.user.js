@@ -1,0 +1,464 @@
+// ==UserScript==
+// @name         WME Locksmith Apprentice
+// @namespace    https://greasyfork.org/users/820296-txagbq
+// @version      2026.12.17.05
+// @description  Companion to WME Locksmith: builds ready-to-paste Discord relock posts, one per lock level above your own. Changes no segments.
+// @author       TxAgBQ
+// @license      MIT
+// @match        https://www.waze.com/editor*
+// @match        https://www.waze.com/*/editor*
+// @match        https://beta.waze.com/editor*
+// @match        https://beta.waze.com/*/editor*
+// @exclude      https://www.waze.com/user/editor*
+// @grant        none
+// @updateURL    https://raw.githubusercontent.com/TxAgBQ/WME-Shared-Scripts/main/WME-Locksmith-Apprentice/WME-Locksmith-Apprentice.user.js
+// @downloadURL  https://raw.githubusercontent.com/TxAgBQ/WME-Shared-Scripts/main/WME-Locksmith-Apprentice/WME-Locksmith-Apprentice.user.js
+// ==/UserScript==
+
+/*
+ * Idea and inspiration: 100% Mikepedia.
+ * Thanks to the WME Locksmith scripters (SkiDooGuy, JustinS83, Blaine "herrchin" Kahle and jm6087), whose script
+ * makes all of this possible.
+ *
+ * How it works (WME SDK only; Locksmith itself is not modified):
+ * When you open the panel it presses Locksmith's Scan, then presses Locksmith's Lock All as a "dry run":
+ * while that click runs, the SDK's updateSegment only records what Locksmith wanted to do and changes nothing.
+ * Test area: segments in the city Jm6087TestBed treat every user as an L2. Everywhere else your own rank is used.
+ */
+(async function () {
+    'use strict';
+
+    const NAME = 'WME Locksmith Apprentice';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script.version) || '';
+    const ICON = 'data:image/jpeg;base64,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';
+    const IDS = { scan: 'ls-Maual-Scan-Activate', lockAll: 'ls-Lock-All-Submit', rank: 'lsEnableIgnoreRank' };
+    const STANDARDS = ['Street', 'PS', 'MinH', 'MajH', 'Rmp', 'Fwy'].map((n) => 'lsLock' + n + 'Select');
+    const LEVELS = [1, 2, 3, 4, 5, 6];
+    const TEST_AREA = { city: 'jm6087testbed', level: 2 };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    const store = {
+        get(key, fallback) {
+            try {
+                const v = localStorage.getItem('wlapp.' + key);
+                return v === null ? fallback : JSON.parse(v);
+            } catch (e) { return fallback; }
+        },
+        set(key, value) {
+            try { localStorage.setItem('wlapp.' + key, JSON.stringify(value)); } catch (e) { /* storage can be unavailable */ }
+        },
+    };
+    const settings = { wrap: store.get('wrap', true), codes: store.get('codes', {}) };
+    const code = (level) => (settings.codes[level] ?? ':lock' + level + ':');
+
+    while (!window.SDK_INITIALIZED) await sleep(200);
+    await window.SDK_INITIALIZED;
+    const sdk = window.getWmeSdk({ scriptId: 'wme-locksmith-apprentice', scriptName: NAME, mode: 'async' });
+    if (!(await sdk.State.isReady())) await sdk.Events.once({ eventName: 'wme-ready' });
+
+    function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+
+    const lockSvg = (level, size) => '<svg viewBox="0 0 24 26" width="' + size + '" height="' + Math.round(size * 26 / 24) + '" aria-hidden="true">' +
+        '<path d="M6.5 12V8a5.5 5.5 0 0 1 11 0v4" fill="none" stroke="#c8102e" stroke-width="3"/>' +
+        '<rect x="2" y="11" width="20" height="14" rx="3" fill="#c8102e"/>' +
+        (level ? '<text x="12" y="22.5" text-anchor="middle" font-size="12" font-weight="700" font-family="Arial" fill="#fff">' + Number(level) + '</text>' : '') +
+        '</svg>';
+
+    const APP_IMG = '<img class="wlapp-icon" alt="" draggable="false" src="' + ICON + '">';
+
+    const CSS = `
+    .wlapp-ui{font:13px/1.35 "Rubik","Helvetica Neue",Arial,sans-serif;color:#202124}
+    .wlapp-bar{position:fixed;z-index:999991;display:flex;align-items:center;gap:4px;padding:3px 6px 3px 2px;background:#fff;
+      border-radius:10px;box-shadow:0 3px 12px rgba(0,0,0,.35);user-select:none}
+    .wlapp-hidden{display:none!important}
+    .wlapp-grip{cursor:grab;padding:4px;color:#999;font-size:16px;line-height:1;touch-action:none}
+    .wlapp-main,.wlapp-fab{position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;background:#fff}
+    .wlapp-main{width:34px;height:34px;border:0;border-radius:9px}
+    .wlapp-fab{width:40px;height:40px;border-radius:10px;border:0;box-shadow:0 2px 6px rgba(0,0,0,.3)}
+    .wlapp-fab.floating{position:fixed;right:12px;top:65%;z-index:999991}
+    .wlapp-badge{position:absolute;top:-6px;right:-6px;min-width:16px;height:16px;padding:0 3px;box-sizing:border-box;border-radius:8px;
+      background:#202124;color:#fff;font-size:10px;font-weight:700;line-height:16px;text-align:center}
+    .wlapp-badge:empty{display:none}
+    .wlapp-icon{width:100%;height:100%;border-radius:10px;display:block;pointer-events:none}
+    .wlapp-x{border:0;background:none;cursor:pointer;font-size:17px;line-height:1;color:#666;padding:3px 7px;border-radius:4px}
+    .wlapp-pop{position:fixed;z-index:999992;width:290px;max-height:70vh;overflow:auto;background:#fff;border-radius:12px;
+      box-shadow:0 6px 24px rgba(0,0,0,.35)}
+    .wlapp-head{display:flex;align-items:center;gap:6px;padding:8px 8px 8px 12px;border-bottom:1px solid #e3e6e8;font-weight:600}
+    .wlapp-head span{flex:1}
+    .wlapp-row{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #f0f1f2}
+    .wlapp-row span{flex:1}
+    .wlapp-row small{display:block;color:#5f6368}
+    .wlapp-copy{border:1px solid #1a73e8;background:#1a73e8;color:#fff;border-radius:16px;padding:5px 14px;cursor:pointer;font-weight:600;min-width:86px}
+    .wlapp-copy.done{background:#1e8e3e;border-color:#1e8e3e}
+    .wlapp-msg{padding:10px 12px}
+    .wlapp-msg.grey{color:#5f6368}.wlapp-msg.green{color:#1e7e34}.wlapp-msg.orange{color:#b06000}.wlapp-msg.red{color:#c5221f}
+    .wlapp-main,.wlapp-fab,.wlapp-x,.wlapp-copy{transition:box-shadow .08s,transform .08s}
+    .wlapp-main:hover,.wlapp-copy:hover{box-shadow:0 2px 6px rgba(0,0,0,.35)}
+    .wlapp-main:active,.wlapp-fab:active,.wlapp-x:active,.wlapp-copy:active,.wlapp-pressed{box-shadow:inset 0 3px 7px rgba(0,0,0,.55)!important;transform:translateY(1px)}
+    .wlapp-tab{padding:2px 0}
+    .wlapp-title{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+    .wlapp-title img{width:40px;height:40px;border-radius:9px}
+    .wlapp-title b{display:block;font-size:14px}
+    .wlapp-title small{color:#5f6368}
+    .wlapp-card{border:1px solid #e0e3e6;border-radius:10px;padding:8px 10px;margin-bottom:10px}
+    .wlapp-card h4{margin:0 0 6px;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#5f6368}
+    .wlapp-check{display:flex;gap:8px;align-items:center;margin:5px 0;font-weight:400;cursor:pointer}
+    .wlapp-check input{margin:0}
+    .wlapp-code{display:flex;gap:8px;align-items:center;margin:4px 0}
+    .wlapp-code input{flex:1;min-width:0;border:1px solid #c4c8cc;border-radius:6px;padding:3px 7px}
+    .wlapp-note{font-size:11px;color:#5f6368;margin:0 0 2px 22px}
+    .wlapp-nopopup{display:none!important}
+    `;
+
+    // ---------- Locksmith ----------
+    const byId = (id) => document.getElementById(id);
+    const locksmithReady = () => !!byId(IDS.lockAll) && !!byId(IDS.scan) &&
+        STANDARDS.every((id) => { const s = byId(id); return !!s && s.value !== '' && s.value !== 'Auto'; });
+    const underCount = () => [...document.querySelectorAll('.ls-Seg-Quantity-Low')].reduce((n, e) => n + (parseInt(e.textContent, 10) || 0), 0);
+
+    // Returns [{id, level, current}] for every segment Locksmith's Lock All would raise. Writes nothing.
+    async function dryRun() {
+        const P = Object.getPrototypeOf(sdk.DataModel.Segments);
+        const orig = { getAll: P.getAll, update: P.updateSegment, perm: P.hasPermissions };
+        const unsavedBefore = await sdk.Editing.getUnsavedChangesCount();
+
+        // 1. Scan, and prove that Locksmith's SDK calls pass through the methods we are about to replace.
+        let hooked = 0;
+        P.getAll = function (...a) { hooked++; return orig.getAll.apply(this, a); };
+        try { byId(IDS.scan).click(); } finally { P.getAll = orig.getAll; }
+        if (!hooked) throw new Error("Couldn't hook into Locksmith, so nothing was run. Press Locksmith's Scan and try again.");
+
+        // 2. Lock All with writes blocked. click() runs Locksmith's handler to completion before it returns.
+        const wanted = new Map();
+        const popups = new MutationObserver(() => {
+            document.querySelectorAll('.toast-wazedev').forEach((t) => {
+                if (/Locked \d+ segments|No segments out of standards/.test(t.textContent)) t.classList.add('wlapp-nopopup');
+            });
+        });
+        popups.observe(document.body, { childList: true, subtree: true });
+        P.updateSegment = function (a) { if (a && a.lockRank !== undefined) wanted.set(a.segmentId, a.lockRank + 1); };
+        P.hasPermissions = function () { return true; }; // so segments above your rank are listed too
+        try {
+            byId(IDS.lockAll).click();
+        } finally {
+            P.updateSegment = orig.update;
+            P.hasPermissions = orig.perm;
+        }
+        await sleep(400);
+        popups.disconnect();
+        byId(IDS.scan).click(); // Locksmith thinks it locked them, so rescan to restore its counts and highlights
+
+        if ((await sdk.Editing.getUnsavedChangesCount()) !== unsavedBefore) {
+            throw new Error('Your unsaved edit count changed during the check. Use WME Undo before saving.');
+        }
+        const list = [];
+        for (const [id, level] of wanted) {
+            const seg = await sdk.DataModel.Segments.getById({ segmentId: id });
+            if (seg && level > seg.lockRank + 1) list.push({ id, level, seg });
+        }
+        return list;
+    }
+
+    // ---------- Posts ----------
+    function permalink(items) {
+        const points = items.flatMap((i) => i.seg.geometry.coordinates);
+        const lons = points.map((p) => p[0]);
+        const lats = points.map((p) => p[1]);
+        const mid = (v) => (Math.min(...v) + Math.max(...v)) / 2;
+        const span = Math.max(Math.max(...lons) - Math.min(...lons), (Math.max(...lats) - Math.min(...lats)) * 2, 0.0005);
+        const zoom = Math.max(15, Math.min(18, Math.floor(Math.log2(360 * 900 / (256 * span)))));
+        const env = new URLSearchParams(location.search).get('env') || 'usa';
+        return 'https://www.waze.com/editor?env=' + encodeURIComponent(env) + '&lat=' + mid(lats).toFixed(5) +
+            '&lon=' + mid(lons).toFixed(5) + '&zoomLevel=' + zoom + '&segments=' + items.map((i) => i.id).join(',');
+    }
+
+    async function cityName(items) {
+        for (const item of items) {
+            try {
+                const address = await sdk.DataModel.Segments.getAddress({ segmentId: item.id });
+                if (address?.city?.name) return address.city.name;
+            } catch (e) { /* a segment without an address just has no city */ }
+        }
+        return '';
+    }
+
+    const postText = (level, city, link) => [code(level), city, settings.wrap ? '<' + link + '>' : link].filter(Boolean).join(' ');
+
+    async function copy(text) {
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch (e) {
+            const area = el('textarea');
+            area.value = text;
+            document.body.appendChild(area);
+            area.select();
+            const ok = document.execCommand('copy');
+            area.remove();
+            if (!ok) throw e;
+        }
+    }
+
+    // ---------- Floating button and drop-down panel ----------
+    const ui = {};
+    let busy = false;
+
+    function placeBar(left, top) {
+        const maxLeft = Math.max(0, window.innerWidth - (ui.bar.offsetWidth || 90));
+        const maxTop = Math.max(0, window.innerHeight - 44);
+        ui.bar.style.left = Math.max(0, Math.min(left, maxLeft)) + 'px';
+        ui.bar.style.top = Math.max(0, Math.min(top, maxTop)) + 'px';
+        placePop();
+    }
+
+    // Under the button; above it or shifted sideways when that would leave the screen.
+    function placePop() {
+        if (ui.pop.classList.contains('wlapp-hidden')) return;
+        const bar = ui.bar.getBoundingClientRect();
+        const h = ui.pop.offsetHeight;
+        const w = ui.pop.offsetWidth;
+        let top = bar.bottom + 6;
+        if (top + h > window.innerHeight && bar.top - h - 6 >= 0) top = bar.top - h - 6;
+        ui.pop.style.top = Math.max(0, Math.min(top, window.innerHeight - h)) + 'px';
+        ui.pop.style.left = Math.max(0, Math.min(bar.left, window.innerWidth - w - 4)) + 'px';
+    }
+
+    function message(text, color) {
+        ui.body.appendChild(el('div', 'wlapp-msg ' + color, text));
+        placePop();
+    }
+
+    async function refresh() {
+        if (busy) return;
+        busy = true;
+        ui.pop.classList.remove('wlapp-hidden');
+        ui.body.textContent = '';
+        try {
+            if (!locksmithReady()) {
+                message('Waiting for Locksmith and its standards (no dropdown may say Auto).', 'orange');
+                return;
+            }
+            message('Checking…', 'grey');
+            const rank = (await sdk.State.getUserInfo()).rank;
+            const ownLevel = rank + 1;
+            const all = await dryRun();
+            let testing = false;
+            for (const item of all) {
+                item.city = await cityName([item]);
+                const inTestArea = item.city.toLowerCase() === TEST_AREA.city;
+                testing = testing || inTestArea;
+                item.myLevel = inTestArea ? TEST_AREA.level : ownLevel;
+            }
+            const myLevel = testing ? TEST_AREA.level : ownLevel;
+            const above = all.filter((i) => i.level > i.myLevel);
+            ui.body.textContent = '';
+            if (testing) message('Test area: treating you as L' + TEST_AREA.level + ' here.', 'grey');
+            const box = byId(IDS.rank);
+            if (box && !box.checked && ownLevel < 6) {
+                message('"Detect segments above my rank" is off, so higher locks may be missing.', 'orange');
+            }
+            for (const level of LEVELS) {
+                const items = above.filter((i) => i.level === level);
+                if (!items.length) continue;
+                const city = items.find((i) => i.city)?.city || '';
+                const link = permalink(items);
+                const row = el('div', 'wlapp-row');
+                const icon = el('i');
+                icon.innerHTML = lockSvg(level, 26); // static markup and a number
+                const label = el('span', '', city || 'No city');
+                label.appendChild(el('small', '', items.length + (items.length === 1 ? ' segment' : ' segments')));
+                const button = el('button', 'wlapp-copy', 'Copy');
+                button.type = 'button';
+                button.addEventListener('click', async () => {
+                    try {
+                        await copy(postText(level, city, link));
+                        button.textContent = 'Copied ✓';
+                        button.classList.add('done');
+                    } catch (e) { button.textContent = 'Failed'; }
+                });
+                row.append(icon, label, button);
+                ui.body.appendChild(row);
+            }
+            const mine = all.length - above.length;
+            if (!above.length) message('Nothing above L' + myLevel + ' needs relocking on screen.', 'green');
+            if (mine) message(mine + (mine === 1 ? ' segment is' : ' segments are') + ' at or below your level. Lock All can handle ' + (mine === 1 ? 'it.' : 'them.'), 'grey');
+            if (underCount() >= 150) message('Locksmith stops at 150, so scan again after these are fixed.', 'orange');
+            ui.levels = new Set(above.map((i) => i.level)).size;
+            placePop();
+        } catch (e) {
+            console.warn('[' + NAME + ']', e);
+            ui.body.textContent = '';
+            message(e.message || String(e), 'red');
+        } finally {
+            busy = false;
+        }
+    }
+
+    function setMinimized(flag) {
+        ui.bar.classList.toggle('wlapp-hidden', flag);
+        ui.fab.classList.toggle('wlapp-hidden', !flag);
+        if (flag) ui.pop.classList.add('wlapp-hidden');
+        store.set('minimized', flag);
+        if (!flag) placeBar(ui.bar.offsetLeft, ui.bar.offsetTop);
+    }
+
+    function button(className, html, title) {
+        const b = el('button', className);
+        b.type = 'button';
+        b.innerHTML = html; // static markup only
+        b.title = title;
+        return b;
+    }
+
+    function buildFloating() {
+        ui.bar = el('div', 'wlapp-ui wlapp-bar');
+        const grip = el('span', 'wlapp-grip', '⋮');
+        grip.title = 'Drag to move';
+        const main = button('wlapp-main', APP_IMG + '<span class="wlapp-badge"></span>', 'Discord relock posts');
+        const min = button('wlapp-x', '−', 'Minimize to the right side');
+        ui.bar.append(grip, main, min);
+
+        ui.pop = el('div', 'wlapp-ui wlapp-pop wlapp-hidden');
+        const head = el('div', 'wlapp-head');
+        const again = button('wlapp-x', '↻', 'Check again');
+        const close = button('wlapp-x', '×', 'Close');
+        head.append(el('span', '', 'Relock needed'), again, close);
+        ui.body = el('div');
+        ui.pop.append(head, ui.body);
+
+        ui.fab = button('wlapp-ui wlapp-fab wlapp-hidden', APP_IMG + '<span class="wlapp-badge"></span>', NAME);
+        document.body.append(ui.bar, ui.pop);
+        const stack = document.querySelector('.overlay-buttons-container.top');
+        if (stack) stack.appendChild(ui.fab);
+        else { ui.fab.classList.add('floating'); document.body.appendChild(ui.fab); }
+
+        const pos = store.get('pos', { left: Math.max(0, window.innerWidth - 560), top: 48 });
+        placeBar(pos.left, pos.top);
+        setMinimized(!!store.get('minimized', false));
+
+        main.addEventListener('click', () => {
+            if (ui.pop.classList.contains('wlapp-hidden')) refresh();
+            else ui.pop.classList.add('wlapp-hidden');
+        });
+        again.addEventListener('click', refresh);
+        close.addEventListener('click', () => ui.pop.classList.add('wlapp-hidden'));
+        min.addEventListener('click', () => setMinimized(true));
+        ui.fab.addEventListener('click', () => setMinimized(false));
+
+        let start = null;
+        grip.addEventListener('mousedown', (e) => {
+            start = { x: e.clientX, y: e.clientY, left: ui.bar.offsetLeft, top: ui.bar.offsetTop };
+            e.preventDefault();
+        });
+        document.addEventListener('mousemove', (e) => {
+            if (start) placeBar(start.left + e.clientX - start.x, start.top + e.clientY - start.y);
+        });
+        document.addEventListener('mouseup', () => {
+            if (!start) return;
+            start = null;
+            store.set('pos', { left: ui.bar.offsetLeft, top: ui.bar.offsetTop });
+        });
+        window.addEventListener('resize', () => {
+            if (!ui.bar.classList.contains('wlapp-hidden')) placeBar(ui.bar.offsetLeft, ui.bar.offsetTop);
+        });
+        // Badge: Locksmith's own under-locked segment count.
+        setInterval(() => {
+            const n = locksmithReady() ? underCount() : 0;
+            for (const node of [main, ui.fab]) {
+                const badge = node.querySelector('.wlapp-badge');
+                if (badge.textContent !== String(n || '')) badge.textContent = String(n || '');
+            }
+        }, 700);
+    }
+
+    // ---------- Settings tab ----------
+    function checkRow(text, checked, onChange) {
+        const label = el('label', 'wlapp-check');
+        const input = el('input');
+        input.type = 'checkbox';
+        input.checked = checked;
+        input.addEventListener('change', () => onChange(input));
+        label.append(input, document.createTextNode(text));
+        return { label, input };
+    }
+
+    function card(title) {
+        const c = el('div', 'wlapp-card');
+        c.appendChild(el('h4', '', title));
+        return c;
+    }
+
+    async function buildTab() {
+        const { tabLabel, tabPane } = await sdk.Sidebar.registerScriptTab();
+        const img = el('img');
+        img.src = ICON;
+        img.alt = 'Locksmith Apprentice';
+        img.style.cssText = 'width:20px;height:20px;border-radius:5px;vertical-align:middle';
+        tabLabel.appendChild(img);
+        tabLabel.title = NAME;
+
+        const root = el('div', 'wlapp-ui wlapp-tab');
+        const title = el('div', 'wlapp-title');
+        const big = el('img');
+        big.src = ICON;
+        big.alt = '';
+        const text = el('div');
+        text.append(el('b', '', NAME), el('small', '', 'v' + VERSION));
+        title.append(big, text);
+
+        const scan = card('Scan');
+        const rank = checkRow('Detect segments above my rank', !!byId(IDS.rank)?.checked, (input) => {
+            const box = byId(IDS.rank);
+            if (!box) { input.checked = false; return; }
+            if (box.checked !== input.checked) box.click();
+        });
+        scan.appendChild(rank.label);
+        // Mirror the other way too. Locksmith may also set its box without an event, so poll as well.
+        setInterval(() => {
+            const box = byId(IDS.rank);
+            rank.input.disabled = !box;
+            if (box) rank.input.checked = box.checked;
+        }, 500);
+
+        const post = card('Discord post');
+        post.appendChild(checkRow('Wrap links in < > (no preview)', settings.wrap, (input) => {
+            settings.wrap = input.checked;
+            store.set('wrap', settings.wrap);
+        }).label);
+
+        post.appendChild(el('div', 'wlapp-note', 'Untick if you use Discord Paste Links without Embeds.'));
+
+        const codes = card('Emoji code for each level');
+        for (const level of LEVELS) {
+            const row = el('div', 'wlapp-code');
+            const icon = el('i');
+            icon.innerHTML = lockSvg(level, 20);
+            const input = el('input');
+            input.type = 'text';
+            input.value = code(level);
+            input.addEventListener('input', () => {
+                settings.codes[level] = input.value.trim();
+                store.set('codes', settings.codes);
+            });
+            row.append(icon, input);
+            codes.appendChild(row);
+        }
+        const thanks = card('Thanks');
+        thanks.append(
+            el('div', '', 'Idea and inspiration: 100% Mikepedia.'),
+            el('div', '', 'Built on WME Locksmith by SkiDooGuy, JustinS83, Blaine "herrchin" Kahle and jm6087. Their script makes all of this possible.'),
+        );
+        root.append(title, scan, post, codes, thanks);
+        tabPane.appendChild(root);
+    }
+
+    const style = el('style');
+    style.textContent = CSS;
+    document.head.appendChild(style);
+    buildFloating();
+    await buildTab();
+})();
