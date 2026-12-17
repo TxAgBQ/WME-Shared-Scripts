@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Imagery Date Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.16.01
+// @version      2026.12.17.02
 // @description  Unified recency-and-quality-first overhead imagery timeline for WME using strictly legal sources (WME Google Satellite, WME PNEO, public-domain USGS/USDA NAIP, and open Copernicus Sentinel-2) on a movable bar or thin footer strip. Display only.
 // @author       TxAgBQ
 // @license      MIT
@@ -31,7 +31,7 @@
 
     const SCRIPT_ID = 'wme-imagery-date-assist';
     const SCRIPT_NAME = 'WME Imagery Date Assist';
-    const SCRIPT_VERSION = '2026.12.16.01';
+    const SCRIPT_VERSION = '2026.12.17.02';
     const LAYER_CHECKBOX_NAME = 'Imagery Date Assist';
 
     const USGS_OL_UNIQUE_NAME = '__wme_imagery_date_assist_usgs';
@@ -93,6 +93,8 @@
         // Priority mode: 'newest' | 'sharpest' | 'pneo' | 'map-overlays' | 'off' (off = default WME imagery only)
         mode: 'newest',
         simpleToggleActive: true,
+        // Mode the power button returns to when switched back on
+        lastOnMode: 'newest',
         opacity: 1.0,
         cleanFooterClutter: true,
         collapseUnderSatellite: false,
@@ -129,6 +131,7 @@
                 fabFreeTopPx: typeof p.fabFreeTopPx === 'number' && Number.isFinite(p.fabFreeTopPx) ? p.fabFreeTopPx : null,
                 stripOffsetPx: typeof p.stripOffsetPx === 'number' && Number.isFinite(p.stripOffsetPx) ? Math.max(0, p.stripOffsetPx) : 0,
                 mode: migratedMode,
+                lastOnMode: typeof p.lastOnMode === 'string' && p.lastOnMode !== 'off' ? p.lastOnMode : 'newest',
                 simpleToggleActive: p.simpleToggleActive !== undefined ? Boolean(p.simpleToggleActive) : true,
                 opacity: typeof p.opacity === 'number' ? Math.min(1, Math.max(0.15, p.opacity)) : 1.0,
                 cleanFooterClutter: p.cleanFooterClutter !== undefined ? Boolean(p.cleanFooterClutter) : true,
@@ -167,6 +170,7 @@
     };
 
     function saveSettings() {
+        if (state.mode !== 'off') state.lastOnMode = state.mode;
         try {
             GM_setValue(SETTINGS_KEY, JSON.stringify({
                 barVisible: state.barVisible,
@@ -180,6 +184,7 @@
                 fabFreeTopPx: state.fabFreeTopPx,
                 stripOffsetPx: state.stripOffsetPx,
                 mode: state.mode,
+                lastOnMode: state.lastOnMode,
                 simpleToggleActive: state.simpleToggleActive,
                 opacity: state.opacity,
                 cleanFooterClutter: state.cleanFooterClutter,
@@ -2333,6 +2338,28 @@
             font-size: 12px;
             box-sizing: border-box;
         }
+        .wida-power-btn {
+            flex: 0 0 auto;
+            width: 22px;
+            height: 22px;
+            padding: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+            border: 1px solid #c4c7cc;
+            cursor: pointer;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+            transition: box-shadow 0.08s, transform 0.08s;
+        }
+        .wida-power-on { background: #e6f4ea; border-color: #1e8e3e; color: #1e8e3e; }
+        .wida-power-off { background: #f1f3f4; color: #80868b; }
+        .wida-power-btn:hover { filter: brightness(0.96); }
+        .wida-power-btn:active {
+            box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.45);
+            transform: translateY(1px);
+        }
+        .wida-strip .wida-power-btn { width: 17px; height: 17px; }
         .wida-drag-grip {
             width: 14px;
             height: 26px;
@@ -3182,6 +3209,44 @@
         return String(cap.sourceTag || 'AER').slice(0, 4);
     }
 
+    // Master on/off: off = default WME imagery only, on = whatever was showing before
+    function buildPowerButton() {
+        const nativeOn = isWmeNativeSatelliteVisible();
+        const isOn = nativeOn && getEffectiveMode() !== 'off';
+        const btn = el('button', {
+            type: 'button',
+            className: `wida-power-btn ${isOn ? 'wida-power-on' : 'wida-power-off'}`,
+            title: isOn
+                ? 'Imagery ON. Click to show default Waze imagery'
+                : 'Imagery OFF. Click to turn updated imagery back on',
+            onclick: (ev) => {
+                ev.stopPropagation();
+                closeOpenDropdown();
+                if (isOn) {
+                    saveSettings(); // records lastOnMode
+                    if (state.displayStyle === 'simple-toggle') state.simpleToggleActive = false;
+                    else state.mode = 'off';
+                } else {
+                    if (!nativeOn) setWmeSatelliteBaseVisible(true);
+                    state.simpleToggleActive = true;
+                    if (state.mode === 'off') {
+                        let back = state.lastOnMode || 'newest';
+                        if (back === 'custom-url' && !hasValidCustomTileLayer()) back = 'newest';
+                        if (back === 'external-layer' && !scanExternalTileLayers().length) back = 'newest';
+                        state.mode = back;
+                    }
+                }
+                lastAppliedLayerKey = '';
+                state.selectedIndex = chooseIndexForMode(state.timeline);
+                saveSettings();
+                applyActiveImagerySelection();
+            }
+        });
+        btn.setAttribute('aria-pressed', String(isOn));
+        btn.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>';
+        return btn;
+    }
+
     function buildBarContents(isStrip) {
         const frag = document.createDocumentFragment();
         const activeCap = (state.selectedIndex >= 0 && state.selectedIndex < state.timeline.length)
@@ -3252,6 +3317,7 @@
                 el('span', { className: 'wida-simple-src', textContent: simpleSrc }),
                 el('span', { className: 'wida-simple-date', textContent: dateStr })
             );
+            frag.appendChild(buildPowerButton()); // right of the drag handle
             frag.appendChild(toggleBtn);
             return frag;
         }
@@ -3272,6 +3338,7 @@
             frag.appendChild(grip);
         }
 
+        frag.appendChild(buildPowerButton()); // right of the drag handle
         frag.appendChild(buildModeDropdown(isStrip));
 
         // Compute fixed-width date + meta badge contents

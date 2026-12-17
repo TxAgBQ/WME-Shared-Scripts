@@ -15,6 +15,7 @@ Unified, recency-and-quality-first overhead imagery timeline controller for the 
   - **Bottom Footer Strip (Pencil-Thin, Neutral Black Text, Horizontally Adjustable):** Fits inside WME's bottom footer bar (`⋮⋮` grip slides left/right; keeps `Keyboard shortcuts`, Scale, Coordinates, Copernicus Mosaic, Google Earth, and `Live Map`).
   - **Floating Moveable Bar (Full-Window + Zero Top Gap):** Drag flush to the top of the map or over any outer strip; minimizes to a matching **40×40px circular white icon** in WME's right-side button stack.
   - **Simple Date-Only Toggle Mode:** Shows only `[●] SRC · Date` to toggle between the newest legal capture and default Waze satellite imagery.
+- **Power Button:** Just right of the drag handle, turns the updated imagery off (default Waze imagery only) and back on to the mode you were using.
 - **Native Layer Switcher Collapse Carets:** Adds native `w-icon-caret-down` buttons onto `Satellite imagery` and `Additional imagery`.
 - **Bring Your Own County/City GIS Tile URL & Passive External Script Cooperation (`Alt+X`):**
   - **Custom Tile URL (Local Only):** Optional blank URL setting supporting `{z}/{x}/{y}`, `{-y}`, `{quadkey}`, or ArcGIS `.../MapServer` aerial services (plus an optional capture date to merge onto the timeline slider).
