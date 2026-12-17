@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME UR Phone Reply
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.17.02
+// @version      2026.12.17.03
 // @description  Phone-friendly Update Request panel: open a UR link and read the conversation, tap a canned reply, send it (and close it) without using WME's tiny controls.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -17,7 +17,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2026.12.17.02';
+  const VERSION = '2026.12.17.03';
   const SCRIPT_ID = 'wme-ur-phone-reply';
   const SCRIPT_NAME = 'WME UR Phone Reply';
   const SHEET_TAB = 'CustomComments';
@@ -256,6 +256,7 @@
       }
       if (S.state !== 'open') {
         await withTimeout(api.updateResolutionState({ mapUpdateRequestId: urId, resolutionState: S.state }), 6000, 'comment sent, but closing timed out');
+        await withTimeout(S.sdk.Editing.save(), 15000, 'comment sent and UR closed, but saving timed out. Open WME and press Save');
       }
       const closed = S.state !== 'open';
       const cur = document.getElementById('upr-text');
