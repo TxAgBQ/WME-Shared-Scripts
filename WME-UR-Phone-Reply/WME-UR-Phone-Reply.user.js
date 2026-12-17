@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME UR Phone Reply
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.17.04
+// @version      2026.12.17.05
 // @description  Phone-friendly Update Request panel: open a UR link and read the conversation, tap a canned reply, send it (and close it) without using WME's tiny controls.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -17,7 +17,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2026.12.17.04';
+  const VERSION = '2026.12.17.05';
   const SCRIPT_ID = 'wme-ur-phone-reply';
   const SCRIPT_NAME = 'WME UR Phone Reply';
   const SHEET_TAB = 'CustomComments';
@@ -73,7 +73,7 @@
     sdk: null, sdkReady: false, myName: '',
     ur: null, comments: [], users: new Map(),
     replies: null, sheetNote: '', fav: [], showAll: false, showSettings: false,
-    chosen: null, state: 'open', busy: false,
+    chosen: null, state: 'open', busy: false, collapsed: {},
   };
   try { S.fav = JSON.parse(store.get(K_FAV, '[]')) || []; } catch { S.fav = []; }
 
@@ -310,6 +310,31 @@
     #upr label.row{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid #e3e6ec;font-size:20px}
     #upr label.row input{width:30px;height:30px;flex:none;margin-top:1px}
     #upr .fine{font-size:17px;color:#445}
+    #upr{padding:0 0 40px}
+    #upr > *:not(.hdr):not(.sec):not(.ur-head){margin-left:14px;margin-right:14px}
+    #upr > button, #upr > .seg, #upr > textarea{width:calc(100% - 28px)}
+    #upr .hdr{display:flex;justify-content:space-between;align-items:center;background:#d3d6db;color:#222;font-size:23px;font-weight:700;padding:14px 16px;border-bottom:2px solid #b8bcc4}
+    #upr .hdr .ver{font-size:14px;font-weight:500;color:#555}
+    #upr .ur-head{background:#fff;padding:12px 16px 8px}
+    #upr .ur-type{font-size:25px;font-weight:800;margin-bottom:6px}
+    #upr .ur-line{font-size:19px;color:#333;margin:3px 0}
+    #upr .ur-line a{color:#1565c0;font-weight:700;text-decoration:none}
+    #upr .sec{background:#fff}
+    #upr .secbar{display:flex;justify-content:space-between;align-items:center;background:#e9ebee;border-top:2px solid #c9cdd3;border-bottom:2px solid #c9cdd3;
+      padding:11px 16px;font-size:20px;font-weight:700;color:#222;touch-action:manipulation}
+    #upr .secbar .count{color:#d32f2f}
+    #upr .secbar .chev{font-size:26px;line-height:1}
+    #upr .secbody{padding:10px 16px}
+    #upr .desc{font-size:21px}
+    #upr .chips{display:flex;flex-wrap:wrap;gap:10px}
+    #upr .pill{border:2px solid #aab0ba;border-radius:10px;padding:8px 14px;font-size:19px;background:#fff;color:#222}
+    #upr .pill.hot{border-color:#e08a00;background:#fff3dc;font-weight:700}
+    #upr .dcard{background:#fff;border:2px solid #cfd5df;border-radius:10px;padding:10px 12px;margin:8px 0}
+    #upr .dcard.me,#upr .dcard.editor{background:#eaf3ff;border-color:#9ec5f5}
+    #upr .dcard.system{background:#eef0ff;border-color:#b6bdf0}
+    #upr .dname{font-size:21px}
+    #upr .ddate{font-size:16px;color:#667}
+    #upr .dtext{font-size:20px;white-space:pre-wrap;word-wrap:break-word;margin-top:3px}
     #upr-open{position:fixed;left:0;top:0;transform-origin:0 0;z-index:2147483645;padding:16px 20px;border-radius:14px;border:2px solid #1d4ed8;background:#2563eb;color:#fff;font:700 21px -apple-system,system-ui,sans-serif;box-shadow:0 5px 0 #1e3a8a}
   `;
   document.head.append(el('style', { text: css }));
@@ -373,6 +398,63 @@
       ...rows);
   }
 
+
+  // ---------- labels for the info shown on a real UR ----------
+  const SOURCE_LABEL = { WEB: 'Live Map', REPORTING_AGENT: 'Map Mate (voice report)', WAZE_APP: 'Waze app', APP: 'Waze app' };
+  const LANG_LABEL = { eng: 'English', spa: 'Spanish', fre: 'French', fra: 'French', por: 'Portuguese', ger: 'German', deu: 'German', ita: 'Italian' };
+  const PASS_LABEL = { 'harriseztag-us': 'EZ TAG', 'ez-tag-express-us': 'EZ TAG', 'txtagtoll-us': 'TxTag', 'ntta-us': 'TollTag', 'nttatolltag-us': 'TollTag',
+    'pikepass-us': 'PikePass', 'ktag-us': 'K-TAG', 'epass-us': 'E-PASS', 'sunpass-us': 'SunPass', 'ezpass-us-ny': 'E-ZPass', 'ipass-us': 'I-PASS' };
+  const cap = t => { const x = String(t || '').toLowerCase().replace(/_/g, ' '); return x.charAt(0).toUpperCase() + x.slice(1); };
+  function sourceLabel(ur) {
+    if (!ur.source) return '';
+    if (/^INACCURATE_|^[A-Z_]+:/.test(String(ur.description || '')) && ur.source === 'REPORTING_AGENT') return SOURCE_LABEL.REPORTING_AGENT;
+    return SOURCE_LABEL[ur.source] || cap(ur.source);
+  }
+  function fmtSubmitted(ts) {
+    const d = new Date(ts);
+    const wd = d.toLocaleDateString('en-US', { weekday: 'short' });
+    const mon = d.toLocaleDateString('en-US', { month: 'short' });
+    const t = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    return `${wd} ${d.getDate()} ${mon} ${String(d.getFullYear()).slice(2)} ${t}`;
+  }
+  function ago(ts) {
+    const hrs = Math.max(0, Math.floor((Date.now() - ts) / 3600e3));
+    return hrs < 96 ? `${hrs} h` : `${Math.floor(hrs / 24)} d`;
+  }
+  function settingChips(ur) {
+    const out = [];
+    const add = (text, hot) => out.push({ text, hot: !!hot });
+    if (ur.os) add(/carplay/i.test(ur.os) ? 'CarPlay' : /android.?auto/i.test(ur.os) ? 'Android Auto' : cap(ur.os));
+    if (ur.reporterLanguage) add(LANG_LABEL[ur.reporterLanguage] || ur.reporterLanguage);
+    if (ur.vehicleType) add(cap(ur.vehicleType));
+    if (ur.avoidTrails) add(/long/i.test(ur.avoidTrails) ? 'Avoid long unpaved' : /avoid/i.test(ur.avoidTrails) ? 'Avoid unpaved' : cap(ur.avoidTrails));
+    if (ur.avoidTolls) add('Avoid tolls', true);
+    if (ur.avoidPrimaries) add('Avoid primaries');
+    if (ur.avoidFerries) add('Avoid ferries');
+    if (ur.avoidDangerousTurns) add('Avoid difficult turns');
+    if (ur.isEmailVerified || ur.emailVerified) add('Verified email');
+    if (ur.hasEv) add('EV');
+    for (const sub of (ur.activeHovSubscriptions || [])) add(PASS_LABEL[String(sub).toLowerCase()] || sub);
+    return out;
+  }
+  function reporterName(ur) {
+    const id = Number(ur.createdBy);
+    const u = id > 0 ? S.users.get(id) : null;
+    if (u?.name) return u.rank ? `${u.name}(${u.rank})` : u.name;
+    for (const c of S.comments) {
+      const cu = S.users.get(Number(c.userID));
+      if (cu?.name && !(cu.rank >= 2 && Number(c.userID) !== id) && Number(c.userID) > 0 && cu.name !== S.myName) return cu.rank ? `${cu.name}(${cu.rank})` : cu.name;
+    }
+    return '';
+  }
+  function section(key, title, badge, body) {
+    const shut = !!S.collapsed[key];
+    const bar = el('div', { class: 'secbar', onclick: () => { S.collapsed[key] = !S.collapsed[key]; render(true); } },
+      el('span', {}, title, badge ? el('span', { class: 'count', text: ` ${badge}` }) : null),
+      el('span', { class: 'chev', text: shut ? '⌄' : '⌃' }));
+    return el('div', { class: 'sec' }, bar, shut ? null : el('div', { class: 'secbody' }, body));
+  }
+
   function render(keepScroll) {
     if (!root) return;
     const prevText = document.getElementById('upr-text')?.value || '';
@@ -383,24 +465,35 @@
     const statusChip = ur.open === undefined ? null
       : el('span', { class: `chip ${open ? 'open' : 'closed'}`, text: open ? 'Open' : (Number(ur.resolution) === 0 ? 'Solved' : Number(ur.resolution) === 1 ? 'Not identified' : 'Closed') });
 
-    const info = el('div', { class: 'card' },
-      el('div', {}, el('span', { class: 'urid', text: `UR ${urId}` }), statusChip),
-      el('div', { class: 'meta', text: [typeName, ur.driveDate ? fmtTime(ur.driveDate) : '', ur.os || '', ur.source || ''].filter(Boolean).join(' · ') }),
-      ur.description ? el('div', { class: 'desc', text: ur.description }) : el('div', { class: 'meta', text: S.loaded === false ? 'Could not read this UR. Are you signed in?' : 'No description.' }));
+    const subTs = ur.driveDate || ur.reportedOn || 0;
+    const who = reporterName(ur);
+    const src = sourceLabel(ur);
+    const head = el('div', { class: 'ur-head' },
+      el('div', { class: 'ur-type' }, typeName || 'Update request', statusChip),
+      subTs ? el('div', { class: 'ur-line', text: `Submitted on: ${fmtSubmitted(subTs)} (${ago(subTs)})` }) : null,
+      src ? el('div', { class: 'ur-line', text: `Source: ${src}` }) : null,
+      who ? el('div', { class: 'ur-line' }, 'Username: ', el('a', { href: `https://www.waze.com/user/editor/${encodeURIComponent(who.replace(/\(\d+\)$/, ''))}`, target: '_blank', rel: 'noopener', text: who })) : null,
+      S.loaded === false ? el('div', { class: 'ur-line', text: 'Could not read this UR. Are you signed in?' }) : null);
+
+    const desc = section('desc', 'Description', '', el('div', { class: 'desc', text: String(ur.description || '').trim() || 'No description.' }));
+    const chips = settingChips(ur);
+    const settings = chips.length ? section('settings', 'Driver settings', '', el('div', { class: 'chips' }, ...chips.map(c => el('span', { class: `pill${c.hot ? ' hot' : ''}`, text: c.text })))) : null;
 
     const thread = el('div', { class: 'thread', id: 'upr-thread' }, ...(S.comments.length ? S.comments.map(c => {
       const d = describeComment(c);
-      return el('div', { class: `msg ${d.role}` }, el('small', { text: `${d.who} · ${fmtTime(c.createdOn)}` }), d.text);
+      const day = c.createdOn ? new Date(c.createdOn).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '';
+      const t = c.createdOn ? new Date(c.createdOn).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
+      return el('div', { class: `dcard ${d.role}` }, el('div', {}, el('b', { class: 'dname', text: d.who }), el('span', { class: 'ddate', text: ` ${day} ${t}` })), el('div', { class: 'dtext', text: d.text }));
     }) : [el('div', { class: 'meta', text: 'No comments yet.' })]));
+    const discussion = section('disc', 'Discussion', S.comments.length || '', thread);
 
     const stateBtn = (key, label) => el('button', { class: S.state === key ? 'on' : 'alt', text: label, onclick: () => { S.state = key; render(true); } });
     const sendLabel = S.busy ? 'Sending...' : S.state === 'solved' ? 'Send and close as Solved' : S.state === 'not-identified' ? 'Send and close as Not Identified' : 'Send reply';
     const sdkLine = S.sdkReady ? '' : (S.sdkError ? `WME did not finish loading: ${S.sdkError}` : 'WME is still loading in the background. You can type now; sending waits for it.');
 
     const kids = [
-      el('div', { class: 'bar' }, el('h1', { text: SCRIPT_NAME }), el('span', { class: 'ver', text: `v${VERSION}` })),
-      info,
-      el('h2', { text: 'Conversation' }), thread,
+      el('div', { class: 'hdr' }, el('span', { text: 'Update request' }), el('span', { class: 'ver', text: `v${VERSION}` })),
+      head, desc, settings, discussion,
       el('h2', { text: 'Your reply' }),
       el('textarea', { id: 'upr-text', placeholder: 'Type a reply or tap a canned one below' }),
       el('div', { class: 'seg' }, stateBtn('open', 'Leave open'), stateBtn('solved', 'Solved'), stateBtn('not-identified', 'Not identified')),
