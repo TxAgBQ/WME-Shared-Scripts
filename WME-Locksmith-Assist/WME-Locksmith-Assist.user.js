@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Locksmith Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.17.14
+// @version      2026.12.18.02
 // @description  Companion to WME Locksmith: builds ready-to-paste Discord relock posts, one per lock level above your own, and can relock the rest for you. Never saves.
 // @author       TxAgBQ
 // @license      MIT
@@ -56,7 +56,7 @@
             try { localStorage.setItem('wlapp.' + key, JSON.stringify(value)); } catch (e) { /* storage can be unavailable */ }
         },
     };
-    const settings = { wrap: store.get('wrap', true), codes: store.get('codes', {}) };
+    const settings = { wrap: store.get('wrap', true), city: store.get('city', true), codes: store.get('codes', {}) };
     const code = (level) => (settings.codes[level] ?? ':lock' + level + ':');
 
     while (!window.SDK_INITIALIZED) await sleep(200);
@@ -107,6 +107,8 @@
     .wlsa-copy{border:1px solid #1a73e8;background:#1a73e8;color:#fff;border-radius:16px;padding:5px 14px;cursor:pointer;font-weight:600;min-width:86px}
     .wlsa-copy.done{background:#1e8e3e;border-color:#1e8e3e}
     .wlsa-msg{padding:10px 12px}
+    .wlsa-top{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid #e3e6e8}
+    .wlsa-top .wlsa-check{margin:0}
     .wlsa-msg.grey{color:#5f6368}.wlsa-msg.green{color:#1e7e34}.wlsa-msg.orange{color:#b06000}.wlsa-msg.red{color:#c5221f}
     .wlsa-main,.wlsa-fab,.wlsa-x,.wlsa-copy{transition:box-shadow .08s,transform .08s}
     .wlsa-main:hover,.wlsa-copy:hover{box-shadow:0 2px 6px rgba(0,0,0,.35)}
@@ -145,7 +147,7 @@
     }
 
     // Returns every segment Locksmith's Lock All would raise or lower. Writes nothing.
-    async function dryRun() {
+    async function dryRun(lockAllWorks) {
         const P = Object.getPrototypeOf(sdk.DataModel.Segments);
         const orig = { getAll: P.getAll, update: P.updateSegment, perm: P.hasPermissions };
         const unsavedBefore = await sdk.Editing.getUnsavedChangesCount();
@@ -154,6 +156,7 @@
         let hooked = 0;
         P.getAll = function (...a) { hooked++; return orig.getAll.apply(this, a); };
         try { byId(IDS.scan).click(); } finally { P.getAll = orig.getAll; }
+        if (!hooked && !lockAllWorks) return []; // Locksmith's scan may be off for L1 and L2
         if (!hooked) throw new Error("Couldn't hook into Locksmith, so nothing was run. Press Locksmith's Scan and try again.");
 
         // 2. Lock All with writes blocked. click() runs Locksmith's handler to completion before it returns.
@@ -179,6 +182,35 @@
             if (seg && level !== current) list.push({ id, level, current, seg });
         }
         return list;
+    }
+
+
+    // Locksmith's Lock All never plans a lock above the editor's own level: it caps the target at your level and skips
+    // anything already locked higher. Those are exactly the segments you need to ask someone else to relock, so work
+    // them out here from Locksmith's own standards dropdowns, the same values you see in its panel. Locksmith's Lock All
+    // is switched off below L3, so for L1 and L2 editors this covers every segment that needs a higher lock.
+    const STANDARD_BY_TYPE = { 1: 'lsLockStreetSelect', 2: 'lsLockPSSelect', 7: 'lsLockMinHSelect', 6: 'lsLockMajHSelect', 4: 'lsLockRmpSelect', 3: 'lsLockFwySelect' };
+
+    async function needLocks(aboveLevel, known) {
+        const standard = {};
+        for (const [type, id] of Object.entries(STANDARD_BY_TYPE)) {
+            const n = parseInt(byId(id)?.value, 10);
+            if (n) standard[type] = n;
+        }
+        const [west, south, east, north] = await sdk.Map.getMapExtent();
+        const found = [];
+        for (const seg of await sdk.DataModel.Segments.getAll()) {
+            const level = standard[seg.roadType];
+            if (!level || level <= aboveLevel || seg.primaryStreetId == null || seg.hasClosures) continue;
+            const current = (seg.lockRank ?? 0) + 1;
+            if (current >= level) continue;
+            const points = seg.geometry?.coordinates || [];
+            if (!points.some(([x, y]) => x >= west && x <= east && y >= south && y <= north)) continue;
+            const was = known.get(seg.id);
+            if (was && was.level >= level) continue;
+            found.push({ id: seg.id, level, current, seg });
+        }
+        return found;
     }
 
     // ---------- Posts ----------
@@ -335,6 +367,14 @@
         ui.body.appendChild(row);
     }
 
+    async function copyFrom(button, text) {
+        try {
+            await copy(text);
+            button.textContent = 'Copied ✓';
+            button.classList.add('done');
+        } catch (e) { button.textContent = 'Failed'; }
+    }
+
     // Changes the locks the way Locksmith would. Never saves.
     async function applyLocks(items) {
         if (busy) return;
@@ -373,8 +413,15 @@
             }
             message('Checking…', 'grey');
             const rank = (await sdk.State.getUserInfo()).rank;
-            const ownLevel = rank + 1;
-            const all = await dryRun();
+            const ownLevel = window.__wlsaTestLevel || rank + 1;
+            const lockAllWorks = rank >= 2; // Locksmith turns Lock All on for L3 and up
+            const all = await dryRun(lockAllWorks);
+            // Add what Lock All skipped because it is above your level, and fix the level of anything it capped at yours
+            const extra = await needLocks(lockAllWorks ? ownLevel : 0, new Map(all.map((i) => [i.id, i])));
+            for (const item of extra) {
+                const known = all.find((i) => i.id === item.id);
+                if (known) known.level = item.level; else all.push(item);
+            }
             for (const item of all) item.city = await cityName([item]);
             // One segment in the test city puts the whole check in test mode, so segments with no city (ramps) count too.
             const testing = all.some((i) => i.city.toLowerCase() === TEST_AREA.city);
@@ -385,6 +432,14 @@
             const mine = raise.filter((i) => i.level <= myLevel);
             const areaCity = all.find((i) => i.city)?.city || '';
             ui.body.textContent = '';
+            // Options for the Discord posts, above everything else
+            const posts = []; // {level, city, link} for every row with a Copy button, in panel order
+            const top = el('div', 'wlsa-top');
+            top.appendChild(checkRow('Include city', settings.city, (input) => {
+                settings.city = input.checked;
+                store.set('city', settings.city);
+            }).label);
+            ui.body.appendChild(top);
             if (typeof notice === 'string') message(notice, 'green');
             if (testing) message('Test area: treating you as L' + TEST_AREA.level + ' here.', 'grey');
             const box = byId(IDS.rank);
@@ -395,13 +450,9 @@
             const copyRow = (items, color, level, prefix) => {
                 const city = items.find((i) => i.city)?.city || areaCity;
                 const link = permalink(items);
-                addRow(items, color, level, prefix + (city || 'No city'), 'Copy', async (b) => {
-                    try {
-                        await copy(postText(level, city, link));
-                        b.textContent = 'Copied ✓';
-                        b.classList.add('done');
-                    } catch (e) { b.textContent = 'Failed'; }
-                });
+                posts.push({ level, city, link });
+                addRow(items, color, level, prefix + (city || 'No city'), 'Copy',
+                    (b) => copyFrom(b, postText(level, settings.city ? city : '', link)));
             };
             const at = (list, level) => list.filter((i) => i.level === level);
             // Overlocked first. You can lower it only if its current lock is within your level.
@@ -421,6 +472,22 @@
             for (const level of LEVELS) {
                 const items = at(above, level);
                 if (items.length) copyRow(items, 'red', level, '');
+            }
+            if (posts.length > 1) {
+                const everything = el('button', 'wlsa-copy', 'Copy all');
+                everything.type = 'button';
+                everything.addEventListener('click', () => {
+                    // One message: the city once on top, then a line for each level
+                    const lines = posts.map((p) => postText(p.level, '', p.link));
+                    const city = posts.find((p) => p.city)?.city;
+                    if (settings.city && city) lines.unshift(city);
+                    copyFrom(everything, lines.join('\n'));
+                });
+                top.appendChild(everything);
+            }
+            const needing = all.filter((i) => i.level > i.current).length;
+            if (underCount() && needing !== underCount()) {
+                message('Locksmith counts ' + underCount() + ' needing a higher lock but ' + needing + ' are listed. Segments with unusual standards (unpaved, one-way, toll or city areas) may differ.', 'orange');
             }
             if (!all.length) message('Nothing on screen needs relocking.', 'green');
             if (underCount() >= 150) message('Locksmith stops at 150, so scan again after these are fixed.', 'orange');
