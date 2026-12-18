@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Phone Segment Lock Assist
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.17.07
+// @version      2026.12.17.08
 // @description  Phone-friendly panel: paste a relock request, pick the level, lock and save.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -17,7 +17,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2026.12.17.07';
+  const VERSION = '2026.12.17.08';
   const KEY = 'wme-psla-job';
   const ROAD = { 1: 'Street', 2: 'Primary', 3: 'Freeway', 4: 'Ramp', 5: 'Walking trail', 6: 'Major Hwy', 7: 'Minor Hwy',
     8: 'Off-road', 10: 'Pedestrian boardwalk', 15: 'Ferry', 16: 'Stairway', 17: 'Private Rd', 18: 'Railroad',
@@ -152,6 +152,9 @@
   }
   window.addEventListener('resize', fit);
   fit();
+
+  // No segments in the link: stay out of the way and show only the small lock button.
+  if (!ids.length) { panel.style.display = 'none'; openBtn.hidden = false; }
 
   async function pasteAndOpen() {
     try {
