@@ -184,11 +184,17 @@
   const PILL = { 1: ['St', '#ffffeb'], 2: ['PS', '#f0ea58'], 3: ['Fwy', '#c577d2'], 4: ['Rmp', '#b3bfb3'], 6: ['MH', '#45b8d1'],
     7: ['mH', '#69bf88'], 8: ['OR', '#e0d5c1'], 17: ['PR', '#beba6c'], 18: ['RR', '#c62925', '#fff'], 20: ['PLR', '#ababab'] };
 
+  // Same colors as WME's road type buttons, one per lock level.
+  const LEVEL_COLOR = { 1: '#ffffeb', 2: '#f0ea58', 3: '#45b8d1', 4: '#69bf88', 5: '#c577d2' };
+
   function refresh() {
     const lowers = segments.some((x) => (x.lockRank ?? x.rank ?? 0) + 1 > level);
     goBtn.disabled = busy || !level || !segments.length;
     goBtn.textContent = !level ? 'Pick a lock first' : (lowers ? 'LOWER to L' : 'Lock & Save at L') + level + (lowers ? ' & Save' : '');
-    goBtn.classList.toggle('lower', !!level && lowers);
+    const c = !goBtn.disabled && LEVEL_COLOR[level];
+    goBtn.style.background = c || '';
+    goBtn.style.color = c ? '#111' : '';
+    goBtn.style.border = c ? '2px solid rgba(0,0,0,.3)' : '';
     [...levels.children].forEach((b, i) => b.classList.toggle('on', i + 1 === level));
   }
 
