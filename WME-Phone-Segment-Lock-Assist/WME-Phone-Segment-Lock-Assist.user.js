@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Phone Segment Lock Assist
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.19.01
+// @version      2026.12.21.01
 // @description  Phone-friendly panel: paste a relock request, pick the level, lock and save.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -17,7 +17,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2026.12.19.01';
+  const VERSION = '2026.12.21.01';
   const KEY = 'wme-psla-job';
   const ROAD = { 1: 'Street', 2: 'Primary', 3: 'Freeway', 4: 'Ramp', 5: 'Walking trail', 6: 'Major Hwy', 7: 'Minor Hwy',
     8: 'Off-road', 10: 'Pedestrian boardwalk', 15: 'Ferry', 16: 'Stairway', 17: 'Private Rd', 18: 'Railroad',
@@ -64,7 +64,7 @@
     #psla button.lock.on{background:#1565c0;color:#fff;transform:translateY(4px);box-shadow:inset 0 3px 8px rgba(0,0,0,.4)}
     #psla button.quiet{background:none;box-shadow:none;color:#1565c0;font-size:16px;min-height:36px;margin-top:6px;padding:4px}
     #psla .row{display:flex;align-items:center;gap:10px;background:#fff;border-radius:10px;padding:5px 10px;margin-bottom:5px}
-    #psla .rows{max-height:84px;overflow:auto}
+    #psla .rows{}
     #psla .links{display:flex}
     #psla .type{font-size:14px;font-weight:700;border-radius:14px;padding:5px 10px;border:1px solid rgba(0,0,0,.25)}
     #psla .name{flex:1;min-width:0;font-size:17px}
@@ -205,11 +205,15 @@
       if (street && (street.name || street.streetName)) name = street.name || street.streetName;
     } catch (e) { /* unnamed */ }
     const [label, bg, fg] = PILL[seg.roadType] || [ROAD[seg.roadType] || 'Road', '#fff'];
+    return { key: [label, name, lockName(seg)].join('|'), label, bg, fg, name, now: lockName(seg), n: 1 };
+  }
+
+  function makeRow(g) {
     const row = el('div', '', 'row');
-    const pill = el('span', label, 'type');
-    pill.style.background = bg;
-    if (fg) pill.style.color = fg;
-    row.append(pill, el('span', name, 'name'), el('b', 'now ' + lockName(seg)));
+    const pill = el('span', g.label, 'type');
+    pill.style.background = g.bg;
+    if (g.fg) pill.style.color = g.fg;
+    row.append(pill, el('span', g.name + (g.n > 1 ? ' \u00d7' + g.n : ''), 'name'), el('b', 'now ' + g.now));
     return row;
   }
 
@@ -225,10 +229,16 @@
       if (found.length === ids.length) break;
       await new Promise((r) => setTimeout(r, 500));
     }
-    const rows = [];
-    for (const s of segments) rows.push(await describe(s));
+    // Group identical road type + name + current lock into one row with a count.
+    const groups = new Map();
+    for (const sg of segments) {
+      const d = await describe(sg);
+      const g = groups.get(d.key);
+      if (g) g.n++; else groups.set(d.key, d);
+    }
+    const rows = segments;
     const box = el('div', '', 'rows');
-    box.append(...rows);
+    box.append(...[...groups.values()].map(makeRow));
     list.replaceChildren(el('div', rows.length + ' segment' + (rows.length === 1 ? '' : 's') + ' in this request', 'step'), box);
     refresh();
     if (segments.length < ids.length) {
