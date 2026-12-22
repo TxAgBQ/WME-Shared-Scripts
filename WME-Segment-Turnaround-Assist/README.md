@@ -84,6 +84,8 @@ Edit those to match your area's conventions. The type names and ranking are in t
 
 ## Changelog
 
+- 2026.12.21.05: A turnaround set to no +1 now reads as Unchanged in WME's edit panel (before, no routing button was selected). Cleared in one edit through WME's editor while it is available, with a press of the Unchanged button as the fallback. A "Fix routing display" button does the same for turnarounds already stored that way.
+- 2026.12.21.01: Zoomed out past level 16 nothing is checked and the list says to zoom in.
 - 2026.12.04.02: A Ramp turnaround carries no speed limit in or out of the project scope, including one being put back to Ramp.
 - 2026.12.04.01: The speed limit is matched on every turnaround, in or out of the project scope, when the inbound and outbound segments all share it. The left | left search accepts a cross street up to 550 m between the two lefts (was 500 m), so wide interchanges are no longer shown as having no left | left.
 - 2026.12.03.02: Lock check for turnarounds outside the project scope (no left | left, street to street, no ramp or highway): a lock below the minimum is offered as a lock-only fix (Street L1, Primary Street L2, Minor Hwy L3, Major Hwy L4, Ramp L4, Freeway L5). A put-back now lowers only a Street or Primary Street and leaves other locks alone.

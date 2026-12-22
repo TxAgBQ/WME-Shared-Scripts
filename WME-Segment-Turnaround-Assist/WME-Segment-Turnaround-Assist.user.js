@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Segment Turnaround Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.04.02
+// @version      2026.12.21.05
 // @description  Finds segments named "Turnaround" and matches them to the frontage road (road type, lock, +1 routing). Review a checklist, apply, then save in WME yourself.
 // @author       TxAgBQ
 // @license      MIT
@@ -74,6 +74,7 @@
         // (Minor Hwy into a Ramp makes the turnaround a Ramp).
         typeOrder: [4, 7, 6],
         uTurnOpCode: 'UTURN',
+        minScanZoom: 16,                // zoomed out further than this the map does not load everything a check needs, so nothing is checked
         turnMinZoom: 17,                // turn arrows (needed to set a turn instruction) only exist from this zoom
         maxQuietAngle: 45.5,            // degrees: a turn sharper than this gets a spoken instruction when left on "Waze selected"
         // left | left alternative search. maxCross: the road driven between the first left and the last left must be
@@ -337,6 +338,7 @@
 
     // ---------- scanning ----------
     // Green icon = finished looking and everything in view is fine. Any new scan (map moved, edit made) clears it until it is done.
+    let tooFar = false;                 // zoomed out past CFG.minScanZoom: no checking, just a note
     let scanQueued = false, allGood = false, closeCleanUntil = 0;   // closeCleanUntil: after Apply, close the panel once a scan finds nothing left to do
     function paintDone() {
         for (const b of [ui && ui.status, ui && ui.fab]) if (b) b.classList.toggle('green', allGood && !scanning && !scanQueued && !dirty);
@@ -353,8 +355,10 @@
         if (scanning) { dirty = true; return; }
         scanning = true; paintDone();
         try {
-            results = (await scan()).filter((r) => !r.quiet);
+            tooFar = (await sdk.Map.getZoomLevel()) < CFG.minScanZoom;
+            results = tooFar ? [] : (await scan()).filter((r) => !r.quiet);
             render();
+            if (tooFar) return;
             if (closeCleanUntil) { if (Date.now() > closeCleanUntil) closeCleanUntil = 0; else if (allGood) { closeCleanUntil = 0; closePanel(); } }
             // a lock-only fix outside the project scope is reported as "left as is", so a companion never counts it as a change
             emit('scanned', { groups: results.map((r) => (r.lockOnly
@@ -990,6 +994,8 @@
             copyRoute = targetRoute !== null && targetRoute !== undefined && targetRoute !== targetType;
         }
 
+        res.noPlus = copyRoute && targetRoute === targetType;
+        res.blankIds = members.filter(isBlankRoute).map((m) => m.id);
         for (const seg of members) {
             if (!leftLeft && !agc && !up) {      // no left | left: type and routing are left alone, a low lock is still raised
                 const min = minLock(seg.roadType);
@@ -1196,6 +1202,96 @@
         const fits = e - w <= (ext[2] - ext[0]) * shrink * 0.8 && n - so <= (ext[3] - ext[1]) * shrink * 0.8;
         return fits ? { lon: (w + e) / 2, lat: (so + n) / 2 } : null;
     }
+    // ---------- routing shown as "Unchanged" ----------
+    // "No +1" is stored by the SDK as routing equal to the road's own type, which WME treats the same as empty but its edit panel
+    // then shows NO button selected. The SDK refuses null, so a segment is set back to a true "Unchanged" the way an editor does it:
+    // select it and press the middle chip of "Routing road type" in the edit panel. The result is read back from the data model.
+    // Only routing that equals the road's own type is touched; a real +1 or -1 never is.
+    function findRoutingUnchangedChip() {
+        const root = document.querySelector('#segment-edit-general');
+        if (!root) return null;
+        const sels = [...root.querySelectorAll('wz-chip-select')].filter((c) => c.querySelectorAll('wz-checkable-chip').length === 3);
+        const pick = sels.find((c) => /unchanged/i.test(c.querySelectorAll('wz-checkable-chip')[1].textContent)) ||
+            sels.find((c) => /rout/i.test((c.closest('.form-group') || c.parentElement || {}).textContent || ''));
+        return pick ? pick.querySelectorAll('wz-checkable-chip')[1] : null;
+    }
+    // TEMPORARY fast path (until WME drops W, due 5 Jan 2027 and it has slipped before): while W exists, UpdateObject with routingRoadType null
+    // (batched in one MultiAction) clears every target segment in a single undoable edit, with no selecting or clicking. All guarded: any
+    // segment not read back as empty falls through to the button press. Nothing here runs once W or its actions are gone.
+    let updateObjectCls, multiActionCls;
+    async function clearRoutingFast(list) {
+        const cleared = new Set();
+        try {
+            const w = window.W;
+            if (!w || !w.model || !w.model.segments || !w.model.actionManager || typeof window.require !== 'function') return cleared;
+            if (updateObjectCls === undefined) { try { updateObjectCls = window.require('Waze/Action/UpdateObject'); } catch (e) { updateObjectCls = null; } }
+            if (multiActionCls === undefined) { try { multiActionCls = window.require('Waze/Action/MultiAction'); } catch (e) { multiActionCls = null; } }
+            if (!updateObjectCls) return cleared;
+            const actions = [], valid = [];
+            for (const id of list) {
+                const seg = w.model.segments.getObjectById(id);
+                if (seg) { actions.push(new updateObjectCls(seg, { routingRoadType: null })); valid.push(id); }
+            }
+            if (!actions.length) return cleared;
+            if (actions.length === 1) w.model.actionManager.add(actions[0]);
+            else if (multiActionCls) w.model.actionManager.add(new multiActionCls(actions));
+            else for (const a of actions) w.model.actionManager.add(a);
+            for (const id of valid) {
+                const g = await sdk.DataModel.Segments.getById({ segmentId: id });
+                if (g && (g.routingRoadType === null || g.routingRoadType === undefined)) cleared.add(id);
+            }
+        } catch (e) { /* the button press below takes over */ }
+        return cleared;
+    }
+    async function clearRoutingDisplay(ids) {
+        const want = [];
+        for (const id of new Set(ids)) {
+            const g = await sdk.DataModel.Segments.getById({ segmentId: id });
+            if (g && g.routingRoadType !== null && g.routingRoadType !== undefined && g.routingRoadType === g.roadType
+                && (await sdk.DataModel.Segments.hasPermissions({ segmentId: id }))) want.push(id);
+        }
+        if (!want.length) return 0;
+        const cleared = await clearRoutingFast(want);
+        if (cleared.size === want.length) return cleared.size;
+        const press = async (list) => {
+            await sdk.Editing.setSelection({ selection: { ids: list, objectType: 'segment' } });
+            let chip = null;
+            for (let i = 0; i < 30 && !chip; i++) { await sleep(100); chip = findRoutingUnchangedChip(); }
+            if (!chip) return;
+            chip.click();
+            for (let i = 0; i < 20 && !list.every((id) => cleared.has(id)); i++) {
+                await sleep(100);
+                for (const id of list) {
+                    if (cleared.has(id)) continue;
+                    const g = await sdk.DataModel.Segments.getById({ segmentId: id });
+                    if (g && (g.routingRoadType === null || g.routingRoadType === undefined)) cleared.add(id);
+                }
+            }
+        };
+        const left = want.filter((i) => !cleared.has(i));
+        await press(left);
+        for (const id of left.filter((i) => !cleared.has(i))) await press([id]);   // anything the group press missed, one at a time
+        if (cleared.size < want.length) console.warn(LOG, 'routing display not cleared on', want.filter((i) => !cleared.has(i)));
+        return cleared.size;
+    }
+    async function fixRoutingDisplay() {
+        if (applying) return;
+        const ids = results.filter((r) => r.status === 'ok' && r.noPlus).flatMap((r) => r.blankIds || []);
+        if (!ids.length) return;
+        if (!(await sdk.Editing.isEditingAllowed())) { setNote('Editing is not allowed right now.'); return; }
+        applying = true; updateApplyButton();
+        ui.blankBtn.classList.add('wsta-pressed');
+        let n = 0;
+        try { n = await clearRoutingDisplay(ids); } catch (e) { console.warn(LOG, 'routing display', e); }
+        applying = false;
+        ui.blankBtn.classList.remove('wsta-pressed');
+        try { await sdk.Editing.clearSelection(); } catch (e) { /* ignore */ }
+        setNote('Routing shown as Unchanged on ' + n + ' of ' + ids.length + ' segment(s). Not saved yet: save in WME.');
+        scheduleScan(300);
+    }
+    // segments whose "no +1" is stored as routing equal to the road's own type (shown with no button selected)
+    const isBlankRoute = (m) => m.routingRoadType !== null && m.routingRoadType !== undefined && m.routingRoadType === m.roadType;
+
     async function applyGroup(ids, force) {
         nameCache.clear();
         const members = await loadMembers(ids);
@@ -1218,6 +1314,10 @@
             if (!(await setTurnInstruction(t.turnId, t.fromSegmentId, t.opCode))) {
                 throw new Error('could not set the turn instruction on ' + t.turnId);
             }
+        }
+
+        if (res.noPlus || res.revert) {   // no +1 should read as Unchanged in the edit panel
+            try { await clearRoutingDisplay(ids); } catch (e) { console.warn(LOG, 'could not set routing to Unchanged', e); }
         }
 
         // Verify; if a segment field did not stick, retry the leftovers one at a time.
@@ -1350,6 +1450,7 @@
     .wsta-list{max-height:42vh;overflow:auto;border-top:1px solid #e3e8ec}
     .wsta-row{display:flex;gap:6px;align-items:flex-start;padding:5px 2px;border-bottom:1px solid #eef1f3}
     .wsta-row input{margin-top:2px}
+    .wsta-actions button.wsta-pressed{box-shadow:inset 0 2px 4px rgba(0,0,0,.3);transform:translateY(1px)}
     .wsta-row.wsta-active{background:#e8f0fe;box-shadow:inset 3px 0 0 #1a73e8}
     .wsta-row a{color:#0b66c3;cursor:pointer;text-decoration:underline;white-space:nowrap;flex:none;width:92px;overflow:hidden;text-overflow:ellipsis}
     .wsta-note{color:#8a5b00;white-space:pre-line}
@@ -1417,8 +1518,11 @@
         ui.allBtn = el('button', null, 'All');
         ui.noneBtn = el('button', null, 'None');
         ui.applyBtn = el('button', 'wsta-primary', 'Apply');
-        for (const b of [ui.allBtn, ui.noneBtn, ui.applyBtn]) b.type = 'button';
-        actions.append(ui.allBtn, ui.noneBtn, ui.applyBtn);
+        ui.blankBtn = el('button', null, 'Fix routing display');
+        ui.blankBtn.title = 'Routing is stored as no +1 but the edit panel shows no button selected. This presses Unchanged on those segments (nothing else changes, not saved).';
+        ui.blankBtn.style.display = 'none';
+        for (const b of [ui.allBtn, ui.noneBtn, ui.applyBtn, ui.blankBtn]) b.type = 'button';
+        actions.append(ui.allBtn, ui.noneBtn, ui.blankBtn, ui.applyBtn);
         const opts = el('label', 'wsta-opts');
         ui.slBox = el('input');
         ui.slBox.type = 'checkbox';
@@ -1476,6 +1580,7 @@
             render();
         });
         ui.applyBtn.addEventListener('click', applyChecked);
+        ui.blankBtn.addEventListener('click', fixRoutingDisplay);
         enableDrag();
     }
 
@@ -1555,6 +1660,10 @@
         const n = results.filter(picked).length;
         ui.applyBtn.textContent = 'Apply';
         ui.applyBtn.disabled = applying || n === 0;
+        const blank = results.filter((r) => r.status === 'ok' && r.noPlus).reduce((a, r) => a + (r.blankIds || []).length, 0);
+        ui.blankBtn.style.display = blank ? '' : 'none';
+        ui.blankBtn.textContent = 'Fix routing display (' + blank + ')';
+        ui.blankBtn.disabled = applying;
     }
 
     function renderTitles() {
@@ -1592,11 +1701,11 @@
             b.classList.toggle('red', fix.length > 0);                   // known wrong, fix it
             b.classList.toggle('amber', fix.length === 0 && check > 0);  // worth a look
         }
-        allGood = fix.length === 0 && check === 0;
+        allGood = !tooFar && fix.length === 0 && check === 0;
         paintDone();
         renderTitles();
 
-        ui.summary.textContent = fix.length + ' to fix · ' + (rev.length - infoRows.length) + ' need review · ' +
+        if (tooFar) ui.summary.textContent = 'Zoom in to level ' + CFG.minScanZoom + ' or closer to check turnarounds'; else ui.summary.textContent = fix.length + ' to fix · ' + (rev.length - infoRows.length) + ' need review · ' +
             (infoRows.length ? infoRows.length + ' left alone · ' : '') + ok.length + ' already match';
 
         hoverStop(); // the rows are rebuilt, so a mouseleave would never arrive
@@ -1675,7 +1784,8 @@
             row.addEventListener('mouseleave', hoverStop);
             ui.list.appendChild(row);
         }
-        if (!fix.length && !rev.length) ui.list.appendChild(el('div', 'wsta-row', 'Nothing to change in this view.'));
+        if (tooFar) ui.list.appendChild(el('div', 'wsta-row', 'Zoomed out too far. Zoom in to level ' + CFG.minScanZoom + ' or closer: the map does not load everything a check needs from here, so nothing is checked.'));
+        else if (!fix.length && !rev.length) ui.list.appendChild(el('div', 'wsta-row', 'Nothing to change in this view.'));
         updateApplyButton();
     }
 
