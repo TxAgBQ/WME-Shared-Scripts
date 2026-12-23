@@ -19,6 +19,7 @@ Userscripts for the Waze Map Editor (WME) by TxAgBQ. They are meant for both pro
 | [WME Imagery Date Assist](WME-Imagery-Date-Assist/) | Unified recency-and-quality-first overhead imagery timeline for WME using strictly legal sources (WME Google Satellite, WME PNEO, public-domain USGS/USDA NAIP, and open Copernicus Sentinel-2) on a movable bar or thin footer strip. Display only. |
 | [WME COL Basemap Assist](WME-COL-Basemap-Assist/) | High-resolution vertical aerial basemap overlay for WME with Latest Available flight mode, true local flyover dates at map center, auto-hide outside coverage, and WME Imagery Date Assist integration. Display only. |
 | [WME Locksmith Assist](WME-Locksmith-Assist/) ([Greasy Fork](https://greasyfork.org/en/scripts/611415-wme-locksmith-assist)) | Companion to WME Locksmith. Builds ready-to-paste Discord relock posts for levels above yours, and can fix the ones you can edit with one click. Never saves. |
+| [iPhone UR Assist](iPhone-UR-Assist/) | Your UR-MP list on the iPhone with flags and notes. Early test version; needs your own sheet web app. |
 
 This repository holds released versions only. Scripts are tested before they are copied here.
 
