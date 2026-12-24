@@ -1,7 +1,7 @@
-// ==UserScript==
+﻿// ==UserScript==
 // @name         WME Segment FC Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.24.02
+// @version      2026.12.24.05
 // @description  Highlights Texas segments whose road type differs from TxDOT's functional classification, plus frontage roads (Minor Hwy, routing one type higher), and helps fix them (review a checklist, apply, then save in WME yourself).
 // @author       TxAgBQ
 // @license      MIT
@@ -51,7 +51,7 @@
   'use strict';
   const SCRIPT_ID = 'wme-segment-fc-assist';
   const SCRIPT_NAME = 'WME Segment FC Assist';
-  const VERSION = '2026.12.24.02';
+  const VERSION = '2026.12.24.05';
   const LAYER_NAME = 'FC Assist';
   const HOVER_LAYER = 'FC Assist hover';
   const TX_URL = 'https://services.arcgis.com/KTcxiTD9dsQw4r7Z/ArcGIS/rest/services/TxDOT_Functional_Classification/FeatureServer/0/query';
@@ -68,7 +68,8 @@
   // Street L1, Primary Street L2, Minor Hwy L3, Major Hwy L4, Freeway L5. Capped at the user's own rank.
   const LOCK_BY_TYPE = { 1: 0, 2: 1, 7: 2, 6: 3, 3: 4 };
 
-  let sdk = null, userRank = 0, cache = null, groups = [], lastScan = null;
+  let sdk = null, userRank = 0, groups = [], lastScan = null;
+  const txCache = [], TX_CACHE_MAX = 12;
   let hoverTimer = null, hoverGroup = null, hoverPhase = 1, hoverBusy = false, hoverSeq = 0;
   let scanning = false, rescan = false, applying = false, timer = null, epoch = 0;
   let minimized = false;   // set from the saved setting when the UI is built (setMinimized)
@@ -95,6 +96,7 @@
     return fc;
   }
 
+  const gridKey = (gx, gy) => (gx + 524288) * 1048576 + (gy + 524288);
   function buildGrid(lines, toXY) {
     const grid = new Map();
     lines.forEach((L, li) => (L.geometry.paths || []).forEach((pp) => {
@@ -104,15 +106,22 @@
         const e = { ax, ay, dx, dy, l2: dx * dx + dy * dy, ang: Math.atan2(dy, dx), li };
         const x0 = Math.floor((Math.min(ax, ax + dx) - TOL_M) / CELL_M), x1 = Math.floor((Math.max(ax, ax + dx) + TOL_M) / CELL_M);
         const y0 = Math.floor((Math.min(ay, ay + dy) - TOL_M) / CELL_M), y1 = Math.floor((Math.max(ay, ay + dy) + TOL_M) / CELL_M);
-        for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) { const k = gx + ':' + gy; let a = grid.get(k); if (!a) { a = []; grid.set(k, a); } a.push(e); }
+        for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) { const k = gridKey(gx, gy); let a = grid.get(k); if (!a) { a = []; grid.set(k, a); } a.push(e); }
       }
     }));
     return grid;
   }
 
   async function loadTx(ext) {
-    const [w, s, e, n] = ext;
-    if (cache && Date.now() - cache.ts < CACHE_MS && w >= cache.bbox[0] && s >= cache.bbox[1] && e <= cache.bbox[2] && n <= cache.bbox[3]) return cache;
+    const [w, s, e, n] = ext, now = Date.now();
+    for (let i = txCache.length - 1; i >= 0; i--) {
+      const c = txCache[i];
+      if (now - c.ts >= CACHE_MS) { txCache.splice(i, 1); continue; }
+      if (w >= c.bbox[0] && s >= c.bbox[1] && e <= c.bbox[2] && n <= c.bbox[3]) {
+        txCache.splice(i, 1); txCache.push(c);
+        return c;
+      }
+    }
     const dw = (e - w) * PAD, dh = (n - s) * PAD;
     const bbox = [w - dw, s - dh, e + dw, n + dh];
     let feats = [], offset = 0, truncated = false;
@@ -150,7 +159,12 @@
       }
     });
     // A frontage roadbed also counts when most of it lies within 50 m of the mainline of another route that is FC 3 or higher.
-    const big = mainF.filter((f) => expectedFc(f.attributes) <= 3).map((f) => ({ k: rkey(f.attributes), paths: f.geometry.paths.map((pp) => pp.map(toXY)) }));
+    const big = mainF.filter((f) => expectedFc(f.attributes) <= 3).map((f) => {
+      const paths = f.geometry.paths.map((pp) => pp.map(toXY));
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const pp of paths) for (const p of pp) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+      return { k: rkey(f.attributes), paths, x0: x0 - 50, y0: y0 - 50, x1: x1 + 50, y1: y1 + 50 };
+    });
     const near = (p, pp) => {
       let m = 1e9;
       for (let i = 0; i < pp.length - 1; i++) {
@@ -167,7 +181,7 @@
       let tot = 0, ok = 0;
       for (const path of f.geometry.paths) for (const c of densify(path, toXY)) {
         tot++;
-        if (cand.some((b) => b.paths.some((pp) => near([c.x, c.y], pp) <= 50))) ok++;
+        if (cand.some((b) => c.x >= b.x0 && c.x <= b.x1 && c.y >= b.y0 && c.y <= b.y1 && b.paths.some((pp) => near([c.x, c.y], pp) <= 50))) ok++;
       }
       return tot > 0 && ok / tot >= 0.6;
     };
@@ -178,11 +192,13 @@
       if (pf !== undefined && pf <= 3) { frF.push(f); return; }
       if (besideBig(f)) frF.push(f);   // e.g. FM 1093 frontage roadbeds along Westpark Tollway (TL 32): the route numbers differ
     });
-    cache = {
+    const entry = {
       ts: Date.now(), bbox, lines: mainF.map((f) => f.attributes), grid: buildGrid(mainF, toXY), toXY, truncated,
       fr: { lines: frF.map((f) => f.attributes), grid: buildGrid(frF, toXY), toXY },
     };
-    return cache;
+    txCache.push(entry);
+    if (txCache.length > TX_CACHE_MAX) txCache.shift();
+    return entry;
   }
 
   function densify(coords, toXY) {
@@ -206,10 +222,11 @@
     const stats = new Map();
     let covered = 0;   // points lying on at least one parallel TxDOT line (a segment can cross where TxDOT changes class, so no single line covers it)
     for (const q of pts) {
-      let edges = data.grid.get(Math.floor(q.x / CELL_M) + ':' + Math.floor(q.y / CELL_M));
+      const cx = Math.floor(q.x / CELL_M), cy = Math.floor(q.y / CELL_M);
+      let edges = data.grid.get(gridKey(cx, cy));
       if (tol > TOL_M) {   // the grid only reaches TOL_M past each line, so look in the neighbouring cells too
-        const set = new Set(), cx = Math.floor(q.x / CELL_M), cy = Math.floor(q.y / CELL_M);
-        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) { const g = data.grid.get((cx + ox) + ':' + (cy + oy)); if (g) for (const e of g) set.add(e); }
+        const set = new Set();
+        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) { const g = data.grid.get(gridKey(cx + ox, cy + oy)); if (g) for (const e of g) set.add(e); }
         edges = set.size ? [...set] : null;
       }
       if (!edges) continue;
@@ -273,15 +290,17 @@
   async function analyzeSegments(all, data, nameOf, opts = {}) {
     const bb = data.bbox;
       const mism = [], frHits = [];
-      let checked = 0, i = 0;
+      let checked = 0, i = 0, sliceT0 = performance.now();
+      const frOnly = !!opts.frOnly, vis = opts.vis;
       for (const seg of all) {
-        if (++i % 150 === 0) await sleep(0);
+        if (++i % 500 === 0 && performance.now() - sliceT0 > 12) { await sleep(0); sliceT0 = performance.now(); }
         if (SKIP_TYPES.has(seg.roadType) || !seg.geometry) continue;
         const c = seg.geometry.coordinates;
         let sx0 = 180, sy0 = 90, sx1 = -180, sy1 = -90;
         for (const [x, y] of c) { sx0 = Math.min(sx0, x); sx1 = Math.max(sx1, x); sy0 = Math.min(sy0, y); sy1 = Math.max(sy1, y); }
         if (sx1 < bb[0] || sx0 > bb[2] || sy1 < bb[1] || sy0 > bb[3]) continue;   // not within the TxDOT area at all
-        const a = matchSegment(seg, data);
+        const inVis = !vis || (sx1 >= vis[0] && sx0 <= vis[2] && sy1 >= vis[1] && sy0 <= vis[3]);
+        const a = ((!frOnly && inVis) || seg.roadType === 7) ? matchSegment(seg, data) : null;
         if (a) {
           checked++;
           const fc = expectedFc(a), exp = FC_TO_TYPE[fc];
@@ -294,7 +313,7 @@
         const f = data.fr.lines.length ? matchSegment(seg, data.fr) : null;
         if (!f) {
           // Divided highway: TxDOT draws one centreline down the middle, the two one-way carriageways lie 10-20 m to either side of it.
-          if (seg.isAtoB !== seg.isBtoA && DIV_TYPES.has(seg.roadType) && !/frontage|lane/i.test(await nameOf(seg))) {   // a one-way Minor Hwy or anything named Frontage beside the highway is a frontage road, not a carriageway
+          if (!frOnly && inVis && seg.isAtoB !== seg.isBtoA && DIV_TYPES.has(seg.roadType) && !/frontage|lane/i.test(await nameOf(seg))) {   // a one-way Minor Hwy or anything named Frontage beside the highway is a frontage road, not a carriageway
             const dv = matchSegment(seg, data, DIV_TOL_M);
             if (dv) {
               checked++;
@@ -445,7 +464,8 @@
       if (zoom < (sweep.clearing || sweep.review ? SWEEP_ZOOM : MIN_ZOOM)) { groups = []; clearLayer(); setStatus('idle', 'Zoom in to level ' + MIN_ZOOM + ' or closer to check functional class.'); renderPanel(); return; }
       setBusy(true);
       const ext = await sdk.Map.getMapExtent();
-      const all = await sdk.DataModel.Segments.getAll();
+      const vis = visibleOf(ext, zoom);   // drop the part of the extent that lies past the pane's right edge
+      const all = wSegmentsFast() || await sdk.DataModel.Segments.getAll();
       // A long segment can start outside the view and run into it: load TxDOT for the whole of every segment that touches the view
       // (at most 0.03 degrees, about 3 km, past the edge), so it is compared along its full length.
       const load = ext.slice(), LIM = 0.03;
@@ -458,19 +478,18 @@
         load[2] = Math.max(load[2], Math.min(x1, ext[2] + LIM)); load[3] = Math.max(load[3], Math.min(y1, ext[3] + LIM));
       }
       const data = await loadTx(load);
-      let res = await analyzeSegments(all, data, segName, { loaded: ext });
+      let res = await analyzeSegments(all, data, wSegNameFast, { loaded: ext, vis });
       if (res.unsure.size) {
         const open = res.frHits.filter((h) => res.unsure.has(h.seg.id)).map((h) => h.seg).filter((sg) => {
           const m = midOf(sg);
           if ((sweep.clearing || sweep.review) && !(sweep.found.has(sg.id) || sweep.add.has(sg.id))) return false;   // fixing only ever touches listed segments
           return m[0] >= ext[0] && m[0] <= ext[2] && m[1] >= ext[1] && m[1] <= ext[3];
         });
-        res = await analyzeSegments(all, data, segName, { loaded: ext, known: await resolveOpen(open) });
+        if (open.length) res = await analyzeSegments(all, data, wSegNameFast, { loaded: ext, vis, known: await resolveOpen(open) });
       }
       const { mism, frHits, plus, checked } = res;
       // Only list what is on screen: WME keeps more data loaded than the view shows, and the TxDOT area has a margin.
       // (The frontage runs above are traced through all loaded segments, so connections off screen still count.)
-      const vis = visibleOf(ext, zoom);   // drop the part of the extent that lies past the pane's right edge
       lastScan = { at: new Date().toISOString(), zoom, ext, load, vis, dataBbox: data.bbox, dataAgeSec: Math.round((Date.now() - data.ts) / 1000), mainLines: data.lines.length, frontageLines: data.fr.lines.length, truncated: !!data.truncated, loaded: all.length, compared: checked, frontageHits: frHits.map((h) => h.seg.id), plusIds: [...plus], mismatches: mism.map((m) => m.seg.id) };
       const inView = (sg) => {
         let x0 = 180, y0 = 90, x1 = -180, y1 = -90;
@@ -478,7 +497,7 @@
         return x1 >= vis[0] && x0 <= vis[2] && y1 >= vis[1] && y0 <= vis[3];
       };
       const visible = mism.filter((q) => inView(q.seg));
-      const visNames = await Promise.all(visible.map((q) => segName(q.seg)));
+      const visNames = await Promise.all(visible.map((q) => wSegNameFast(q.seg)));
       const built = new Map();
       for (let i = 0; i < visible.length; i++) {
         const m = visible[i], name = visNames[i];
@@ -511,13 +530,13 @@
   }
   // Waits for the map to settle, but never longer than MAX_WAIT_MS from the first change: WME fires "data loaded" over and over while it loads a
   // newly revealed area, and restarting the wait each time used to hold the scan back for many seconds after a pan.
-  const MAX_WAIT_MS = 2000;
+  const MAX_WAIT_MS = 1200;
   let pendingSince = 0;
   function schedule(ms) {
     if (sweep.suspend) return;   // the sweep's clearing runs its own scans
     const now = Date.now();
     if (!pendingSince) pendingSince = now;
-    let wait = ms === undefined ? 900 : ms;
+    let wait = ms === undefined ? 450 : ms;
     const left = MAX_WAIT_MS - (now - pendingSince);
     if (wait > left) wait = Math.max(0, left);
     clearTimeout(timer);
@@ -611,10 +630,18 @@
       if (actions.length === 1) w.model.actionManager.add(actions[0]);
       else if (multiActionCls) w.model.actionManager.add(new multiActionCls(actions));
       else for (const a of actions) w.model.actionManager.add(a);
-      await Promise.all(valid.map(async ({ id, value }) => {
-        const g = await sdk.DataModel.Segments.getById({ segmentId: id });
-        if (g && (value === null ? g.routingRoadType == null : g.routingRoadType === value)) updated.add(id);
-      }));
+      if (w && w.model && w.model.segments) {
+        for (const { id, value } of valid) {
+          const g = w.model.segments.getObjectById(id);
+          const cur = g && g.attributes ? g.attributes.routingRoadType : undefined;
+          if (g && (value === null ? cur == null : cur === value)) updated.add(id);
+        }
+      } else {
+        await Promise.all(valid.map(async ({ id, value }) => {
+          const g = await sdk.DataModel.Segments.getById({ segmentId: id });
+          if (g && (value === null ? g.routingRoadType == null : g.routingRoadType === value)) updated.add(id);
+        }));
+      }
     } catch (e) { /* fall through to the slower way */ }
     return updated;
   }
@@ -922,7 +949,7 @@
   // ---------- area sweep ----------
   // Walks your whole edit area without moving the map: WME's own data feed gives each map box with its segments and routing flags, the same
   // check as the live scan runs on it, and every +1 the rule does not call for is collected. Clearing then visits them, a batch at a time.
-  const SW_CELL_W = 0.04, SW_CELL_H = 0.03, SW_MARGIN = 0.006, WIDE_MARGINS = [0.03, 0.08], SW_CONC = 4, SWEEP_ZOOM = 14, AUTO_BATCH = 100;   // WME loads every road type the +1 rule uses at 14, and each stop covers four times the area of 15
+  const SW_CELL_W = 0.04, SW_CELL_H = 0.03, SW_MARGIN = 0.006, WIDE_MARGINS = [0.03, 0.08], SW_CONC = 6, SWEEP_ZOOM = 14, AUTO_BATCH = 150;   // WME loads every road type the +1 rule uses at 14, and each stop covers four times the area of 15
   const sweep = { areas: [], running: false, stop: false, clearing: false, cells: [], idx: 0, found: new Map(), add: new Map(), added: 0, review: null, auto: false, ready: 0, note: '', passed: 0, skipped: 0, failed: 0, cleared: 0, text: '', suspend: false };
   // The sweep covers the signed-in editor's own area (sweep.areas, smallest first). WME only hands scripts the part of that area that is on
   // screen, so the full outlines come from the map data feed, which returns every managed area that touches a box, whole.
@@ -993,10 +1020,22 @@
   // Removes or adds +1 on these segments. Returns the ids that were changed.
   async function sweepFix(ids, adds, shouldStop) {
     const unique = [...new Set(ids)];
-    const perms = await Promise.all(unique.map((id) =>
-      sdk.DataModel.Segments.hasPermissions({ segmentId: id }).catch((e) => { console.error('[' + SCRIPT_NAME + ']', id, e); return false; })
-    ));
-    const allowed = unique.filter((_, i) => perms[i]);   // never touch a segment you cannot edit
+    const w = window.W;
+    let allowed;
+    if (w && w.model && w.model.segments) {
+      allowed = [];
+      for (const id of unique) {
+        const sg = w.model.segments.getObjectById(id);
+        if (!sg) continue;
+        if (typeof sg.arePropertiesEditable === 'function') { if (sg.arePropertiesEditable()) allowed.push(id); }
+        else if (await sdk.DataModel.Segments.hasPermissions({ segmentId: id }).catch(() => false)) allowed.push(id);
+      }
+    } else {
+      const perms = await Promise.all(unique.map((id) =>
+        sdk.DataModel.Segments.hasPermissions({ segmentId: id }).catch((e) => { console.error('[' + SCRIPT_NAME + ']', id, e); return false; })
+      ));
+      allowed = unique.filter((_, i) => perms[i]);   // never touch a segment you cannot edit
+    }
     const remIds = allowed.filter((id) => !adds.has(id)), toAdd = allowed.filter((id) => adds.has(id));
     if (shouldStop && shouldStop()) return new Set();
     // Until 5 Jan 2027, both removals (null) and additions (6) go in one MultiAction; after that, removals fall back to DOM and additions use parallel SDK updates.
@@ -1094,7 +1133,7 @@
     const nameOf = async (sg) => names.get(sg.primaryStreetId) || (sg.alternateStreetIds || []).map((i) => names.get(i)).find(Boolean) || '';
     const data = await loadTx(bb);
     if (data.truncated) return null;
-    return analyzeSegments(all, data, nameOf, { loaded: bb });
+    return analyzeSegments(all, data, nameOf, { loaded: bb, frOnly: true });
   }
   // Settles segments whose frontage run leaves the loaded map, by reading wider and wider around them (about 3 km, then 8 km). A ramp or
   // Major Hwy found that way counts; whatever is still open afterwards is left as it is.
@@ -1183,33 +1222,90 @@
     await scan();
     for (let i = 0; i < 150 && scanning; i++) await sleep(100);
   }
-  // Sets the zoom and returns the next spot: a map view's worth of listed segments, starting from the oldest one.
-  async function sweepNextSpot() {
+  // Sets the zoom and returns the next spot: a map view's worth of listed segments.
+  // In auto-fix mode, prefers segments already inside the current extent (avoiding a pan/wait), or otherwise the nearest cluster.
+  async function sweepNextSpot(auto) {
     const list = sweepTodo(), zoom = SWEEP_ZOOM;
     if (!list.size) return null;
     if ((await sdk.Map.getZoomLevel()) !== zoom) await sdk.Map.setZoomLevel({ zoomLevel: zoom });
     const e = await sdk.Map.getMapExtent();
-    const hw = Math.max(0.005, (e[2] - e[0] - overflowPx(e, zoom) * degPerPx(zoom)) * 0.35), hh = Math.max(0.004, (e[3] - e[1]) * 0.35);
-    const first = list.values().next().value;
+    if (auto) {
+      const padX = (e[2] - e[0]) * 0.05, padY = (e[3] - e[1]) * 0.05;
+      const inIds = [];
+      for (const [id, v] of list) {
+        if (v.x >= e[0] + padX && v.x <= e[2] - padX && v.y >= e[1] + padY && v.y <= e[3] - padY) inIds.push(id);
+      }
+      if (inIds.length) return { ids: inIds, x: (e[0] + e[2]) / 2, y: (e[1] + e[3]) / 2, ext: e, inView: true };
+    }
+    const hw = Math.max(0.005, (e[2] - e[0] - (auto ? 0 : overflowPx(e, zoom) * degPerPx(zoom))) * (auto ? 0.42 : 0.35));
+    const hh = Math.max(0.004, (e[3] - e[1]) * (auto ? 0.42 : 0.35));
+    let first = list.values().next().value;
+    if (auto) {
+      const cx = (e[0] + e[2]) / 2, cy = (e[1] + e[3]) / 2, kx = Math.cos(cy * Math.PI / 180);
+      let bestD = Infinity;
+      for (const v of list.values()) {
+        const d = Math.hypot((v.x - cx) * kx, v.y - cy);
+        if (d < bestD) { bestD = d; first = v; }
+      }
+    }
     const ids = []; let x0 = first.x, x1 = first.x, y0 = first.y, y1 = first.y;
     for (const [id, v] of list) {
       if (Math.abs(v.x - first.x) > hw || Math.abs(v.y - first.y) > hh) continue;
       ids.push(id); x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
     }
-    return { ids, x: (x0 + x1) / 2, y: (y0 + y1) / 2, ext: e };
+    return { ids, x: (x0 + x1) / 2, y: (y0 + y1) / 2, ext: e, inView: false };
+  }
+  function wSegmentsFast() {
+    const w = window.W;
+    if (!w || !w.model || !w.model.segments || !w.model.segments.objects) return null;
+    const raw = w.model.segments.getObjectArray(), out = [];
+    for (const s of raw) {
+      const a = s && s.attributes, g = a && a.geoJSONGeometry;
+      if (!g || !g.coordinates || g.coordinates.length < 2) return null;
+      out.push({
+        id: a.id, roadType: a.roadType, routingRoadType: a.routingRoadType, lockRank: a.lockRank,
+        fromNodeId: a.fromNodeID, toNodeId: a.toNodeID, isTwoWay: !!(a.fwdDirection && a.revDirection),
+        isAtoB: !!a.fwdDirection, isBtoA: !!a.revDirection, geometry: g, length: a.length,
+        primaryStreetId: a.primaryStreetID, alternateStreetIds: (a.streetIDs || []).filter((i) => i !== a.primaryStreetID),
+      });
+    }
+    return out;
+  }
+  function wSegNameFast(seg) {
+    const st = window.W && window.W.model && window.W.model.streets;
+    if (!st) return segName(seg);
+    const get = (id) => { if (id == null) return ''; const o = st.getObjectById(id); return (o && o.attributes && o.attributes.name) || ''; };
+    let n = get(seg.primaryStreetId);
+    if (!n) for (const id of seg.alternateStreetIds || []) { n = get(id); if (n) break; }
+    return n;
   }
   // Waits until the spot's segments are loaded and the loaded count has stopped changing, so the scan never runs on a half-loaded map.
-  // Loading can take over a minute on a busy machine. A few segments may no longer exist, so 90% is accepted after a long quiet spell.
+  // A few segments may no longer exist, so missing segments are accepted after a quiet spell.
   async function sweepWaitLoaded(ids) {
-    const t0 = performance.now();
+    const t0 = performance.now(), wSegs = window.W && window.W.model && window.W.model.segments;
     let last = -1, since = t0;
     while (!sweep.stop) {
-      await sleep(200);
-      const all = await sdk.DataModel.Segments.getAll(), now = performance.now();
-      if (all.length !== last) { last = all.length; since = now; }
-      else if (now - since >= 700 && now - t0 >= 900) {
-        const have = new Set(all.map((sg) => sg.id)), got = ids.filter((id) => have.has(id)).length;
-        if (got === ids.length || (got >= ids.length * 0.9 && now - since >= 5000 && now - t0 >= 15000)) return true;
+      await sleep(120);
+      const now = performance.now();
+      if (wSegs && wSegs.objects) {
+        const count = Object.keys(wSegs.objects).length;
+        if (count !== last) { last = count; since = now; }
+        else if (now - since >= 250 && now - t0 >= 300) {
+          let got = 0;
+          for (const id of ids) if (wSegs.getObjectById(id)) got++;
+          if (got === ids.length) return true;
+          if (got >= ids.length * 0.9 && now - since >= 1800 && now - t0 >= 3000) return true;
+          if (count > 0 && now - since >= 3500 && now - t0 >= 5000) return true;
+        }
+      } else {
+        const all = await sdk.DataModel.Segments.getAll();
+        if (all.length !== last) { last = all.length; since = now; }
+        else if (now - since >= 400 && now - t0 >= 500) {
+          const have = new Set(all.map((sg) => sg.id)), got = ids.filter((id) => have.has(id)).length;
+          if (got === ids.length) return true;
+          if (got >= ids.length * 0.9 && now - since >= 2000 && now - t0 >= 3500) return true;
+          if (all.length > 0 && now - since >= 4000 && now - t0 >= 6000) return true;
+        }
       }
       if (now - t0 > 90000) throw new Error('the map did not finish loading. Nothing was changed; press the button again.');
     }
@@ -1223,6 +1319,48 @@
     await sweepScanNow();
     if (statusState === 'red') throw new Error(statusText);   // a failed scan must not drop anything
     return groups.filter(isSweepRow);
+  }
+  // Lightweight spot visit for auto-fix: uses direct W.model access, skips panning when already in view, and skips non-frontage checks, layer drawing, and panel rendering.
+  async function sweepVisitAuto(spot) {
+    const wSegs = window.W && window.W.model && window.W.model.segments;
+    let ready = false;
+    if (spot.inView) {
+      if (wSegs && wSegs.getObjectById) ready = spot.ids.every((id) => !!wSegs.getObjectById(id));
+      else { const all0 = await sdk.DataModel.Segments.getAll(); const have = new Set(all0.map((sg) => sg.id)); ready = spot.ids.every((id) => have.has(id)); }
+    }
+    if (!ready) {
+      if (!spot.inView) await sdk.Map.setMapCenter({ lonLat: { lon: spot.x, lat: spot.y } });
+      if (!(await sweepWaitLoaded(spot.ids))) return null;
+    }
+    const all = wSegmentsFast() || await sdk.DataModel.Segments.getAll();
+    const ext = await sdk.Map.getMapExtent();
+    const load = ext.slice(), LIM = 0.03;
+    for (const sg of all) {
+      if (!sg.geometry) continue;
+      let x0 = 180, y0 = 90, x1 = -180, y1 = -90;
+      for (const [x, y] of sg.geometry.coordinates) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      if (x1 < ext[0] || x0 > ext[2] || y1 < ext[1] || y0 > ext[3]) continue;
+      load[0] = Math.min(load[0], Math.max(x0, ext[0] - LIM)); load[1] = Math.min(load[1], Math.max(y0, ext[1] - LIM));
+      load[2] = Math.max(load[2], Math.min(x1, ext[2] + LIM)); load[3] = Math.max(load[3], Math.min(y1, ext[3] + LIM));
+    }
+    const data = await loadTx(load);
+    let res = await analyzeSegments(all, data, wSegNameFast, { loaded: ext, frOnly: true });
+    const wantSet = new Set(spot.ids);
+    if (res.unsure.size) {
+      const open = res.frHits.filter((h) => res.unsure.has(h.seg.id) && wantSet.has(h.seg.id)).map((h) => h.seg);
+      if (open.length) res = await analyzeSegments(all, data, wSegNameFast, { loaded: ext, known: await resolveOpen(open), frOnly: true });
+    }
+    const adds = [], live = [];
+    for (const m of res.mism) {
+      const id = m.seg.id;
+      if (!wantSet.has(id)) continue;
+      if ((m.seg.lockRank || 0) > userRank) continue;
+      if (!(m.over || (m.fr && m.needRoute && !m.needType))) continue;
+      if (/turnaround/i.test(await wSegNameFast(m.seg))) continue;
+      if (m.over && sweep.found.has(id)) live.push(id);
+      else if (!m.over && m.fr && sweep.add.has(id)) { adds.push(id); live.push(id); }
+    }
+    return { adds: new Set(adds), live: new Set(live) };
   }
   // Takes the spot's segments the live scan did not list (or that are locked above your rank, or failed to clear) off the list and counts them.
   function sweepDropUnlisted(spot, done) {
@@ -1328,13 +1466,11 @@
         if (unsaved) { await sweepSaveEdits(); saved += done; done = 0; unsaved = 0; }
       };
       let spot;
-      while (!sweep.stop && (spot = await sweepNextSpot())) {   // worked out afresh each time, so places already cleared are not visited again
+      while (!sweep.stop && (spot = await sweepNextSpot(true))) {   // worked out afresh each time, so places already cleared are not visited again
         sweepSay('Fixing: ' + todoSize() + ' left, ' + done + ' of ' + AUTO_BATCH + ' this batch, ' + saved + ' saved…');
-        const rows = await sweepVisit(spot);
-        if (!rows || minimized) break;
-        const agreed = (list, f) => rows.filter(f).flatMap((g) => g.segs.map((sg) => sg.id)).filter((id) => list.has(id));
-        const adds = new Set(agreed(sweep.add, (g) => !g.over));
-        const live = new Set(agreed(sweep.found, (g) => g.over).concat([...adds]));
+        const res = await sweepVisitAuto(spot);
+        if (!res || minimized) break;
+        const { adds, live } = res;
         const targets = [...live].slice(0, AUTO_BATCH - done);
         await onlyMine();
         const changed = await sweepFix(targets, adds, () => sweep.stop);
