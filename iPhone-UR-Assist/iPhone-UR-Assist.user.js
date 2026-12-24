@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         iPhone UR Assist
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.23.01
+// @version      2026.12.23.02
 // @description  Your UR-MP list on the iPhone with UR Assist icons, hide filters, flags and notes. Tap the target to open a UR.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -19,7 +19,7 @@
 // Open https://www.waze.com/editor?env=usa&iphoneur=1 in Safari (bookmark it). The list covers WME.
 (function () {
   'use strict';
-  const VERSION = '2026.12.23.01';
+  const VERSION = '2026.12.23.02';
   const q = new URLSearchParams(location.search);
   if (q.get('iphoneur') !== '1' || document.getElementById('iua')) return;
 
@@ -156,7 +156,7 @@
   const btn = (label, onclick, cls = '') => el('button', { type: 'button', class: cls, onclick }, label);
 
   const CSS = `
-  #iua{position:fixed;inset:0;z-index:2147483000;background:#fff;color:#111;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;font:12px/1.3 -apple-system,Arial,sans-serif;padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 24px)}
+  #iua{box-sizing:border-box;position:fixed;inset:0;z-index:2147483000;background:#fff;color:#111;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;font:12px/1.3 -apple-system,Arial,sans-serif;padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 120px)}
   #iua *{box-sizing:border-box;margin:0;padding:0}
   #iua .wrap{max-width:430px;margin:0 auto;padding:0 4px}
   #iua button{font:inherit;color:#111;background:#f1f3f4;border:1px solid #9aa0a6;border-radius:6px;padding:6px 8px;box-shadow:0 2px 0 #9aa0a6;display:inline-flex;align-items:center;justify-content:center;gap:4px;touch-action:manipulation}
@@ -239,12 +239,12 @@
         el('td', {}, r.type),
         el('td', { class: 'desc', onclick: toggleOpen }, el('div', {}, r.desc)),
         el('td', {}, r.cc),
-        el('td', {}, r.dist),
+        el('td', {}, String(r.dist || '').replace(/\s*(mi|km)\b.*$/i, '')),
         el('td', {}, el('a', { class: 'go', href: openUrl(r), target: '_blank', rel: 'noopener' }, '◎')),
         el('td', { onclick: toggleOpen }, el('div', { class: 'st' }, v.ic.map(icon), v.note ? icon('noteOn') : null))));
       if (S.open === r.id) trs.push(expanded(r, v));
     }
-    const widths = [18, 30, 24, 0, 22, 32, 30, 40];
+    const widths = [20, 30, 34, 0, 20, 30, 30, 34];
     return [
       el('div', { class: 'bar' },
         el('b', {}, 'iPhone UR Assist'), el('span', { class: 'dim' }, `v${VERSION}`), el('span', { class: 'grow' }),
@@ -276,6 +276,25 @@
   for (const t of ['keydown', 'keyup', 'keypress']) root.addEventListener(t, e => e.stopPropagation());
   document.head.append(style);
   document.body.append(root);
+
+  // WME sets its own page width, which shrinks the list and can push its bottom behind Safari's bars.
+  // Use the phone's real width, and keep the list exactly the size of what is visible.
+  function fixViewport() {
+    const want = 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
+    const metas = [...document.querySelectorAll('meta[name="viewport"]')];
+    if (metas.length === 1 && metas[0].content === want) return;
+    metas.forEach(m => m.remove());
+    document.head.append(el('meta', { name: 'viewport', content: want }));
+  }
+  function fit() {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    Object.assign(root.style, { top: vv.offsetTop + 'px', left: vv.offsetLeft + 'px', width: vv.width + 'px', height: vv.height + 'px', right: 'auto', bottom: 'auto' });
+  }
+  fixViewport(); fit();
+  window.visualViewport?.addEventListener('resize', fit);
+  window.visualViewport?.addEventListener('scroll', fit);
+  for (const ms of [1000, 4000, 10000]) setTimeout(() => { fixViewport(); fit(); }, ms);
   render();
   if (S.cfg) refresh();
 })();
