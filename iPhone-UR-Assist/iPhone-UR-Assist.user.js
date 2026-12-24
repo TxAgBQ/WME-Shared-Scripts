@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         iPhone UR Assist
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.23.09
+// @version      2026.12.23.10
 // @description  Your UR-MP list on the iPhone with UR Assist icons, hide filters, flags and notes. Tap the target to open a UR.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -21,7 +21,7 @@
 // Open https://www.waze.com/editor?env=usa&iphoneur=1 in Safari (bookmark it). The list covers WME.
 (function () {
   'use strict';
-  const VERSION = '2026.12.23.09';
+  const VERSION = '2026.12.23.10';
   const q = new URLSearchParams(location.search);
   if (q.get('iphoneur') !== '1' || document.getElementById('iua')) return;
 
@@ -59,7 +59,7 @@
     ['laneguidance', 'Lane guidance'], ['speedlimit', 'Speed limit'], ['tolltag', 'Toll tag'], ['asked', 'Asked'],
     ['watching', 'Watching'], ['dupe', 'Duplicate'], ['hidden', 'Hide'],
   ];
-  const CHIPS = [['hidden', 'hidden'], ['asked', 'asked'], ['popcorn', 'watching'], ['dupes', 'dupe'], ['tolltag', 'tolltag'], ['seen', 'waiting']];
+  const CHIPS = [['bl', 'blacklist'], ['hidden', 'hidden'], ['asked', 'asked'], ['popcorn', 'watching'], ['dupes', 'dupe'], ['tolltag', 'tolltag'], ['seen', 'waiting']];
 
   // ===== PHONE SCAN =====
   // Reads open URs straight from Waze (same requests UR-MP makes) and works out the icons with UR Assist's rules.
@@ -519,7 +519,7 @@
     throw new Error(`No reply list found. Tried ${failed.join('; ')}`);
   }
 
-  const blacklisted = r => { const f = S.data.flags[r.id]?.flags || []; return f.includes('urmp-bl') && !f.includes('urmp-wl'); };
+  const blacklisted = r => { const f = S.data.flags[r.id]?.flags || []; return !f.includes('urmp-wl') && (f.includes('urmp-bl') || !!r.bl); };
   const linkFor = r => `https://www.waze.com/editor?env=usa&lon=${(+r.lon).toFixed(5)}&lat=${(+r.lat).toFixed(5)}&zoomLevel=17&mapUpdateRequest=${r.id}`;
 
   function fillReply(text, r, replies, me) {
@@ -743,7 +743,7 @@
   const S = {
     cfg: store.get('cfg', null),
     data: store.get('data', { list: null, flags: {} }),
-    hide: store.get('hide', { hidden: true }),
+    hide: { bl: true, ...store.get('hide', { hidden: true }) },
     sort: store.get('sort', null),   // null = UR-MP's order, else { col, dir }
     closed: store.get('closed', {}),   // URs Waze says are closed since the list was made
     tapped: store.get('tapped', {}),   // URs opened from the list, rechecked when you come back
@@ -845,14 +845,14 @@
   // What a row looks like now: the laptop's copy plus any flag changes made since it was published
   function view(r) {
     const cur = S.data.flags[r.id];
-    if (r.cm) return scanView(r, cur);
+    if (r.cm) { const v = scanView(r, cur); v.k.bl = blacklisted(r); return v; }
     const has = f => (cur ? cur.flags.includes(f) : r.f.includes(f));
     const added = f => has(f) && !r.f.includes(f);
     const removed = f => r.f.includes(f) && !has(f);
     const ic = r.ic.filter(n => !removed(n === 'waiting' ? 'seen' : n));
     for (const [id] of FLAGS) if (added(id) && !ic.includes(id)) ic.push(id);
     if (r.k.hidden && cur && !has('hidden')) { const i = ic.indexOf('hidden'); if (i >= 0) ic.splice(i, 1); }
-    const k = { ...r.k };
+    const k = { ...r.k, bl: blacklisted(r) };
     if (cur) {
       if (added('hidden')) k.hidden = true; else if (!has('hidden')) k.hidden = false;
       if (added('asked')) k.asked = true; else if (removed('asked')) k.asked = false;
@@ -876,6 +876,12 @@
     } else op = { add: [id], remove: id === 'dupe' ? ['iua-nodupe'] : [] };
     call({ phoneOp: { id: r.id, ...op } }, 'Saving');
   }
+
+  // Same markers UR Assist syncs with UR-MP's blacklist, so the laptop picks the change up
+  const toggleBlacklist = r => {
+    const on = blacklisted(r);
+    call({ phoneOp: { id: r.id, add: [on ? 'urmp-wl' : 'urmp-bl'], remove: [on ? 'urmp-bl' : 'urmp-wl'] } }, 'Saving');
+  };
 
   function openUrl(r) {
     const path = /\/editor/.test(location.pathname) ? location.pathname.replace(/\/editor.*$/, '/editor') : '/editor';
@@ -906,6 +912,8 @@
   #iua button.on{background:#3c4043;color:#fff;border-color:#202124;box-shadow:inset 0 2px 4px #0009}
   #iua .bar{display:flex;gap:6px;margin:6px 0;align-items:center;flex-wrap:wrap}
   #iua .grow{flex:1}
+  #iua .bar.chips{gap:3px;flex-wrap:nowrap;white-space:nowrap}
+  #iua .bar.chips button{padding:6px 3px;gap:2px;flex:1}
   #iua .banner{display:block;width:100%;height:auto;aspect-ratio:4/1;border-radius:8px;margin-top:4px}
   #iua button.gear{background:none;border:0;box-shadow:none;color:#80868b;padding:8px}
   #iua .dim{color:#5f6368}
@@ -927,6 +935,9 @@
   #iua button.th{display:flex;flex-direction:column;gap:0;width:100%;min-height:30px;padding:2px 0;border:0;border-radius:0;background:#a9d1e8;box-shadow:inset 0 -3px 0 #6f9fbd;font-weight:700}
   #iua button.th:active{transform:none;box-shadow:inset 0 3px 6px #0007}
   #iua button.th small{font-size:8px;line-height:1}
+  #iua td.bl .ic{opacity:.12;vertical-align:middle}
+  #iua td.bl.is .ic{opacity:1}
+  #iua td.bl:active{background:#0003}
   #iua td.desc{text-align:left;padding:3px 4px;overflow-wrap:anywhere}
   #iua td.desc div{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
   #iua tr.peek td{opacity:.45}
@@ -969,7 +980,8 @@
     return el('tr', {}, el('td', { class: 'open', colspan: '8' },
       el('div', { class: 'full' }, r.desc || '(no description)'),
       el('div', { class: 'flags' }, FLAGS.map(([id, label]) =>
-        btn([icon(id), label], () => toggleFlag(r, id), v.has(id) && (id !== 'hidden' || v.k.hidden) ? 'on' : ''))),
+        btn([icon(id), label], () => toggleFlag(r, id), v.has(id) && (id !== 'hidden' || v.k.hidden) ? 'on' : '')),
+        btn([icon('blacklist'), 'Blacklist'], () => toggleBlacklist(r), v.k.bl ? 'on' : '')),
       note,
       el('div', { class: 'bar' }, btn('Save note', async () => {
         if (await call({ phoneOp: { id: r.id, note: note.value } }, 'Saving')) { S.draft = null; render(); }
@@ -1013,12 +1025,12 @@
 
   function listView() {
     const list = S.data.list;
-    const rows = (list?.rows || []).filter(r => !S.closed[r.id] && !(r.cm && blacklisted(r)))
+    const rows = (list?.rows || []).filter(r => !S.closed[r.id])
       .map(r => (r.cm ? Object.assign(r, ageOf(r.t)) : r)).map(r => ({ r, v: view(r) }));
     const hiddenBy = x => (S.hide.blank && x.v.k.blank) || CHIPS.some(([key]) => S.hide[key] && x.v.k[key]);
     const shown = sortRows(rows.filter(x => S.peek || !hiddenBy(x) || x.r.id === S.open));
     const nHidden = rows.filter(hiddenBy).length;
-    const count = key => rows.filter(x => x.v.k[key]).length;
+    const count = key => rows.filter(x => x.v.k[key] && (key === 'bl' || !(S.hide.bl && x.v.k.bl))).length;
     const toggle = key => { S.hide[key] = !S.hide[key]; store.set('hide', S.hide); render(); };
     const when = list ? new Date(list.published).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'never';
 
@@ -1028,7 +1040,7 @@
       const age = el('td', {}, r.age);
       if (/^rgb/.test(r.ageBg)) age.style.background = r.ageBg;
       trs.push(el('tr', { class: S.peek && hiddenBy({ r, v }) ? 'peek' : '', 'data-ur': r.id },
-        el('td', {}, r.bl ? icon('blacklist') : ''),
+        el('td', { class: 'bl' + (v.k.bl ? ' is' : ''), onclick: () => toggleBlacklist(r) }, icon('blacklist')),
         age,
         el('td', {}, r.type),
         el('td', { class: 'desc', onclick: toggleOpen }, el('div', {}, r.desc)),
@@ -1050,7 +1062,7 @@
       el('div', { class: 'bar' },
         btn(`No-Desc / Map Team ${S.hide.blank ? 'hidden' : 'hide'} (${count('blank')})`, () => toggle('blank'), 'grow' + (S.hide.blank ? ' on' : '')),
         btn(S.peek ? 'Peeking' : 'Peek', () => { S.peek = !S.peek; render(); }, S.peek ? 'on' : '')),
-      el('div', { class: 'bar' }, el('span', {}, `${shown.length}/${rows.length} · Hide:`),
+      el('div', { class: 'bar chips' }, el('span', {}, `${shown.length}/${rows.length} · Hide:`),
         CHIPS.map(([key, ic]) => btn([icon(ic), String(count(key))], () => toggle(key), S.hide[key] ? 'on' : ''))),
       el('div', {}, `${rows.length} URs (${nHidden} hidden)`),
       el('table', {},
