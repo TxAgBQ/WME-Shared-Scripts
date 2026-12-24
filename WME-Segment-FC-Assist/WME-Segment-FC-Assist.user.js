@@ -1,20 +1,20 @@
 // ==UserScript==
 // @name         WME Segment FC Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.24.01
+// @version      2026.12.24.02
 // @description  Highlights Texas segments whose road type differs from TxDOT's functional classification, plus frontage roads (Minor Hwy, routing one type higher), and helps fix them (review a checklist, apply, then save in WME yourself).
 // @author       TxAgBQ
 // @license      MIT
-// @supportURL   https://github.com/TxAgBQ/WME-Shared-Scripts/issues
+// @supportURL   https://greasyfork.org/en/scripts/612791-wme-segment-fc-assist/feedback
 // @match        https://*.waze.com/*/editor*
 // @match        https://*.waze.com/editor*
 // @exclude      https://*.waze.com/user/editor*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=waze.com
 // @grant        none
 // @run-at       document-end
-// @homepageURL  https://github.com/TxAgBQ/WME-Shared-Scripts/tree/main/WME-Segment-FC-Assist
-// @downloadURL  https://github.com/TxAgBQ/WME-Shared-Scripts/raw/refs/heads/main/WME-Segment-FC-Assist/WME-Segment-FC-Assist.user.js
-// @updateURL    https://github.com/TxAgBQ/WME-Shared-Scripts/raw/refs/heads/main/WME-Segment-FC-Assist/WME-Segment-FC-Assist.user.js
+// @homepageURL  https://greasyfork.org/en/scripts/612791-wme-segment-fc-assist
+// @downloadURL  https://update.greasyfork.org/scripts/612791/WME%20Segment%20FC%20Assist.user.js
+// @updateURL    https://update.greasyfork.org/scripts/612791/WME%20Segment%20FC%20Assist.meta.js
 // ==/UserScript==
 
 /* global getWmeSdk, SDK_INITIALIZED */
@@ -51,7 +51,7 @@
   'use strict';
   const SCRIPT_ID = 'wme-segment-fc-assist';
   const SCRIPT_NAME = 'WME Segment FC Assist';
-  const VERSION = '2026.12.24.01';
+  const VERSION = '2026.12.24.02';
   const LAYER_NAME = 'FC Assist';
   const HOVER_LAYER = 'FC Assist hover';
   const TX_URL = 'https://services.arcgis.com/KTcxiTD9dsQw4r7Z/ArcGIS/rest/services/TxDOT_Functional_Classification/FeatureServer/0/query';

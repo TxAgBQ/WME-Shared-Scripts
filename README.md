@@ -6,7 +6,7 @@ Userscripts for the Waze Map Editor (WME) by TxAgBQ. They are meant for both pro
 
 | Script | What it does |
 | --- | --- |
-| [WME Segment FC Assist](WME-Segment-FC-Assist/) | Compares road types with TxDOT's Functional Classification, checks +1 routing on frontage roads, and helps fix both, on screen or across your own area. Texas only. |
+| [WME Segment FC Assist](WME-Segment-FC-Assist/) ([Greasy Fork](https://greasyfork.org/en/scripts/612791-wme-segment-fc-assist)) | Compares road types with TxDOT's Functional Classification, checks +1 routing on frontage roads, and helps fix both, on screen or across your own area. Texas only. |
 | [WME Segment Turnaround Assist](WME-Segment-Turnaround-Assist/) ([Greasy Fork](https://greasyfork.org/en/scripts/604417-wme-segment-turnaround-assist)) | Finds Texas "Turnaround" segments and matches road type, lock and routing to the frontage road. You review and save. |
 | [WME Segment Capitalization Assist](WME-Segment-Capitalization-Assist/) ([Greasy Fork](https://greasyfork.org/en/scripts/608146-wme-segment-capitalization-assist)) | Keeps FM, US, SH style street names capitalized as typed, primary and alternate, instead of WME changing them to Fm, Us, Sh. |
 | [WME URComments-Enhanced Patch](WME-URComments-Enhanced-Patch/) | Temporary unofficial fix so URC-E can find the UR comment box again after a WME beta update. Page fix only, so it does not use the WME SDK. Tested in beta only. |

@@ -4,7 +4,7 @@ Compares road types in the Waze Map Editor with TxDOT's Functional Classificatio
 
 ## Install
 
-With [Tampermonkey](https://www.tampermonkey.net/) installed, open [WME-Segment-FC-Assist.user.js](https://github.com/TxAgBQ/WME-Shared-Scripts/raw/refs/heads/main/WME-Segment-FC-Assist/WME-Segment-FC-Assist.user.js).
+With [Tampermonkey](https://www.tampermonkey.net/) installed, install it from [Greasy Fork](https://greasyfork.org/en/scripts/612791-wme-segment-fc-assist).
 
 ## Check what is on screen
 
