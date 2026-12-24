@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         iPhone UR Assist
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.23.02
+// @version      2026.12.23.03
 // @description  Your UR-MP list on the iPhone with UR Assist icons, hide filters, flags and notes. Tap the target to open a UR.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -19,7 +19,7 @@
 // Open https://www.waze.com/editor?env=usa&iphoneur=1 in Safari (bookmark it). The list covers WME.
 (function () {
   'use strict';
-  const VERSION = '2026.12.23.02';
+  const VERSION = '2026.12.23.03';
   const q = new URLSearchParams(location.search);
   if (q.get('iphoneur') !== '1' || document.getElementById('iua')) return;
 
@@ -64,6 +64,7 @@
     cfg: store.get('cfg', null),
     data: store.get('data', { list: null, flags: {} }),
     hide: store.get('hide', { hidden: true }),
+    sort: store.get('sort', null),   // null = UR-MP's order, else { col, dir }
     peek: false, open: 0, busy: '', msg: '', setup: false, draft: null,
   };
 
@@ -171,6 +172,10 @@
   #iua table{width:100%;border-collapse:collapse;table-layout:fixed}
   #iua th,#iua td{border:1px solid #000;padding:3px 2px;text-align:center;vertical-align:middle;overflow:hidden}
   #iua th{background:#a9d1e8;position:sticky;top:0;font-size:11px}
+  #iua th{padding:0}
+  #iua button.th{display:flex;flex-direction:column;gap:0;width:100%;min-height:30px;padding:2px 0;border:0;border-radius:0;background:#a9d1e8;box-shadow:inset 0 -3px 0 #6f9fbd;font-weight:700}
+  #iua button.th:active{transform:none;box-shadow:inset 0 3px 6px #0007}
+  #iua button.th small{font-size:8px;line-height:1}
   #iua td.desc{text-align:left;padding:3px 4px;overflow-wrap:anywhere}
   #iua td.desc div{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
   #iua tr.peek td{opacity:.45}
@@ -218,11 +223,46 @@
       }))));
   }
 
+  // Header sorting. A tap sorts, a second tap reverses, a third goes back to UR-MP's order. Blanks stay last.
+  const hours = t => { const m = String(t).match(/([\d.]+)\s*(mo|y|w|d|h|m)/i); return m ? +m[1] * { y: 8760, mo: 730, w: 168, d: 24, h: 1, m: 1 / 60 }[m[2].toLowerCase()] : null; };
+  const num = t => { const n = parseFloat(String(t).replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
+  const SORTS = {
+    bl: { first: -1, val: x => (x.r.bl ? 1 : 0) },
+    age: { first: -1, val: x => hours(x.r.age) },
+    type: { first: 1, val: x => x.r.type || null },
+    desc: { first: 1, val: x => x.r.desc.trim().toLowerCase() || null },
+    cc: { first: -1, val: x => num(x.r.cc) },
+    dist: { first: 1, val: x => num(x.r.dist) },
+    st: { first: 1, val: x => x.v.ic.join(' ') || null },
+  };
+  function sortRows(list) {
+    const by = S.sort && SORTS[S.sort.col];
+    if (!by) return list;
+    return list.slice().sort((a, b) => {
+      const x = by.val(a), y = by.val(b);
+      if (x === null || y === null) return (x === null) - (y === null);
+      return (x < y ? -1 : x > y ? 1 : 0) * S.sort.dir;
+    });
+  }
+  function tapSort(col) {
+    const { first } = SORTS[col];
+    if (S.sort?.col !== col) S.sort = { col, dir: first };
+    else S.sort = S.sort.dir === first ? { col, dir: -first } : null;
+    store.set('sort', S.sort);
+    render();
+  }
+  function head(col, label) {
+    if (!col) return el('th', {}, label);
+    const mine = S.sort?.col === col;
+    return el('th', {}, el('button', { type: 'button', class: 'th', 'data-sort': col, onclick: () => tapSort(col) },
+      label, mine ? el('small', {}, S.sort.dir > 0 ? '▲' : '▼') : null));
+  }
+
   function listView() {
     const list = S.data.list;
     const rows = (list?.rows || []).map(r => ({ r, v: view(r) }));
     const hiddenBy = x => (S.hide.blank && x.v.k.blank) || CHIPS.some(([key]) => S.hide[key] && x.v.k[key]);
-    const shown = rows.filter(x => S.peek || !hiddenBy(x) || x.r.id === S.open);
+    const shown = sortRows(rows.filter(x => S.peek || !hiddenBy(x) || x.r.id === S.open));
     const nHidden = rows.filter(hiddenBy).length;
     const count = key => rows.filter(x => x.v.k[key]).length;
     const toggle = key => { S.hide[key] = !S.hide[key]; store.set('hide', S.hide); render(); };
@@ -258,7 +298,7 @@
       el('div', {}, `${rows.length} URs (${nHidden} hidden)`),
       el('table', {},
         el('colgroup', {}, widths.map(w => { const c = el('col'); if (w) c.style.width = w + 'px'; return c; })),
-        el('thead', {}, el('tr', {}, ['', 'Age', 'Ty', 'Description', '#', 'Mi', '◎'].map(h => el('th', {}, h)), el('th', {}, icon('mapwork')))),
+        el('thead', {}, el('tr', {}, [['bl', ''], ['age', 'Age'], ['type', 'Ty'], ['desc', 'Description'], ['cc', '#'], ['dist', 'Mi'], [null, '◎']].map(([c, h]) => head(c, h)), head('st', icon('mapwork')))),
         el('tbody', {}, trs)),
     ];
   }
