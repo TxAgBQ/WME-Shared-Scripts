@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Phone Segment Lock Assist
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.21.01
+// @version      2026.12.23.01
 // @description  Phone-friendly panel: paste a relock request, pick the level, lock and save.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -17,7 +17,9 @@
 
 (function () {
   'use strict';
-  const VERSION = '2026.12.21.01';
+  // Stay off the iPhone UR Assist list page, so the lock button doesn't cover it
+  if (/[?&]iphoneur=1\b/.test(`${location.search} ${performance.getEntriesByType('navigation')[0]?.name || ''}`)) return;
+  const VERSION = '2026.12.23.01';
   const KEY = 'wme-psla-job';
   const ROAD = { 1: 'Street', 2: 'Primary', 3: 'Freeway', 4: 'Ramp', 5: 'Walking trail', 6: 'Major Hwy', 7: 'Minor Hwy',
     8: 'Off-road', 10: 'Pedestrian boardwalk', 15: 'Ferry', 16: 'Stairway', 17: 'Private Rd', 18: 'Railroad',

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         iPhone UR Assist
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.23.05
+// @version      2026.12.23.06
 // @description  Your UR-MP list on the iPhone with UR Assist icons, hide filters, flags and notes. Tap the target to open a UR.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -19,7 +19,7 @@
 // Open https://www.waze.com/editor?env=usa&iphoneur=1 in Safari (bookmark it). The list covers WME.
 (function () {
   'use strict';
-  const VERSION = '2026.12.23.05';
+  const VERSION = '2026.12.23.06';
   const q = new URLSearchParams(location.search);
   if (q.get('iphoneur') !== '1' || document.getElementById('iua')) return;
 
@@ -435,6 +435,8 @@
     data: store.get('data', { list: null, flags: {} }),
     hide: store.get('hide', { hidden: true }),
     sort: store.get('sort', null),   // null = UR-MP's order, else { col, dir }
+    closed: store.get('closed', {}),   // URs Waze says are closed since the list was made
+    tapped: store.get('tapped', {}),   // URs opened from the list, rechecked when you come back
     peek: false, open: 0, busy: '', msg: '', setup: false, draft: null,
   };
 
@@ -476,7 +478,35 @@
     S.busy = ''; render();
     return ok;
   }
-  const refresh = () => call({ wantPhoneList: true }, 'Loading');
+  const refresh = async () => { if (await call({ wantPhoneList: true }, 'Loading')) await checkClosed((S.data.list?.rows || []).map(r => r.id)); };
+
+  // The saved list can be older than your last close, so ask Waze about each UR. Closed = not there, or not open.
+  let checking = false;
+  async function checkClosed(ids) {
+    if (checking) return;
+    checking = true;
+    const want = new Set(ids.map(String));
+    const todo = (S.data.list?.rows || []).filter(r => want.has(String(r.id)) && r.lon != null && r.lat != null);
+    let next = 0, changed = false;
+    await Promise.all([0, 1, 2, 3].map(async () => {
+      while (next < todo.length) {
+        const r = todo[next++];
+        const bbox = [r.lon - 0.001, r.lat - 0.001, r.lon + 0.001, r.lat + 0.001].map(n => (+n).toFixed(6)).join(',');
+        try {
+          const j = await getJson(`/Descartes/app/Features?language=en&mapUpdateRequestFilter=3%2C0&mapComments=false&bbox=${bbox}`);
+          if (!j.mapUpdateRequests) continue;   // an odd answer is not proof it closed
+          const u = objects(j.mapUpdateRequests).find(x => String(x.id) === String(r.id));
+          const gone = !u || !u.open || !!u.resolvedOn;
+          if (gone !== !!S.closed[r.id]) { if (gone) S.closed[r.id] = Date.now(); else delete S.closed[r.id]; changed = true; }
+        } catch { /* no answer: leave it on the list */ }
+      }
+    }));
+    checking = false;
+    if (changed) { store.set('closed', S.closed); render(); }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkClosed(Object.keys(S.tapped));
+  });
 
   // Every flag and note on the sheet: scanned URs may not be in the laptop's list yet
   async function allFlags() {
@@ -494,6 +524,7 @@
       const flags = await allFlags();   // first, so a wrong secret word shows before the long part
       const list = await scanTexas(text => { S.busy = text; render(); });
       S.data = { list, flags };
+      S.closed = {}; store.set('closed', S.closed);
       store.set('data', S.data);
     } catch (e) {
       S.msg = `Scan failed: ${e.message}`;
@@ -661,7 +692,7 @@
   function listView() {
     const list = S.data.list;
     const blacklisted = r => { const f = S.data.flags[r.id]?.flags || []; return f.includes('urmp-bl') && !f.includes('urmp-wl'); };
-    const rows = (list?.rows || []).filter(r => !(r.cm && blacklisted(r)))
+    const rows = (list?.rows || []).filter(r => !S.closed[r.id] && !(r.cm && blacklisted(r)))
       .map(r => (r.cm ? Object.assign(r, ageOf(r.t)) : r)).map(r => ({ r, v: view(r) }));
     const hiddenBy = x => (S.hide.blank && x.v.k.blank) || CHIPS.some(([key]) => S.hide[key] && x.v.k[key]);
     const shown = sortRows(rows.filter(x => S.peek || !hiddenBy(x) || x.r.id === S.open));
@@ -682,7 +713,7 @@
         el('td', { class: 'desc', onclick: toggleOpen }, el('div', {}, r.desc)),
         el('td', {}, r.cc),
         el('td', {}, String(r.dist || '').replace(/\s*(mi|km)\b.*$/i, '')),
-        el('td', {}, el('a', { class: 'go', href: openUrl(r), target: '_blank', rel: 'noopener' }, '◎')),
+        el('td', {}, el('a', { class: 'go', href: openUrl(r), target: '_blank', rel: 'noopener', onclick: () => { S.tapped[r.id] = Date.now(); store.set('tapped', S.tapped); } }, '◎')),
         el('td', { onclick: toggleOpen }, el('div', { class: 'st' }, v.ic.map(icon), v.note ? icon('noteOn') : null))));
       if (S.open === r.id) trs.push(expanded(r, v));
     }
