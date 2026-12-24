@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         iPhone UR Assist
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.23.07
+// @version      2026.12.23.08
 // @description  Your UR-MP list on the iPhone with UR Assist icons, hide filters, flags and notes. Tap the target to open a UR.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -12,6 +12,8 @@
 // @grant        GM.xmlHttpRequest
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
+// @connect      docs.google.com
+// @connect      googleusercontent.com
 // @updateURL    https://raw.githubusercontent.com/TxAgBQ/WME-Shared-Scripts/main/iPhone-UR-Assist/iPhone-UR-Assist.user.js
 // @downloadURL  https://raw.githubusercontent.com/TxAgBQ/WME-Shared-Scripts/main/iPhone-UR-Assist/iPhone-UR-Assist.user.js
 // ==/UserScript==
@@ -19,7 +21,7 @@
 // Open https://www.waze.com/editor?env=usa&iphoneur=1 in Safari (bookmark it). The list covers WME.
 (function () {
   'use strict';
-  const VERSION = '2026.12.23.07';
+  const VERSION = '2026.12.23.08';
   const q = new URLSearchParams(location.search);
   if (q.get('iphoneur') !== '1' || document.getElementById('iua')) return;
 
@@ -429,6 +431,293 @@
     return { has, ic, note, k: { hidden, blank, asked: has('asked') && !overdue && !answered, popcorn, dupes: dupe, tolltag, seen } };
   }
 
+  // ===== SWEEP (same rules as the laptop Sweep: 72-hour Map Team only, and duplicates) =====
+  // Closing is done by the companion script "iPhone UR Assist Closer", which can reach WME's SDK. This one cannot.
+  const SHEET_TAB = 'CustomComments';
+  const TYPE_WORDS = {
+    6: 'Incorrect turn', 7: 'Incorrect address', 8: 'Incorrect route', 9: 'Missing roundabout',
+    10: 'General error', 11: 'Turn not allowed', 12: 'Incorrect junction', 13: 'Missing bridge overpass',
+    14: 'Wrong driving direction', 15: 'Missing exit', 16: 'Missing road', 18: 'Missing landmark',
+    19: 'Blocked road', 20: 'Missing parking', 21: 'Missing street name', 22: 'Incorrect street prefix/suffix',
+    23: 'Missing speed limit',
+  };
+  const CLOSURE_WORDS = /\b(closed|closure|closures|road\s*block(?:ed)?|blocked|shut\s*down|barricad\w*|detour\w*|construction)\b/i;
+  const CLOSURE_NEGATED = /\b(not|isn'?t|wasn'?t|never)\s+(been\s+)?(closed|blocked)\b/i;
+  const CLOSURE_TYPES = ['BLOCKED_ROAD'];
+  function closureSaid(desc, type) {
+    const text = String(desc || '').replace(/^[A-Z_]{4,}:\s*/, '');
+    return CLOSURE_TYPES.includes(type) || (CLOSURE_WORDS.test(text) && !CLOSURE_NEGATED.test(text));
+  }
+
+  function parseCsv(text) {
+    const rows = []; let row = [], field = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else q = false; } else field += c; }
+      else if (c === '"') q = true;
+      else if (c === ',') { row.push(field); field = ''; }
+      else if (c === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+      else if (c !== '\r') field += c;
+    }
+    if (field || row.length) { row.push(field); rows.push(row); }
+    return rows;
+  }
+
+  function buildReplies(rows) {
+    const list = [], vars = {};
+    let close = '';
+    const typeRow = rows.findIndex(r => /^TYPE$/i.test((r[0] || '').trim()));
+    const start = rows.findIndex(r => /COMMENT LIST STARTS/i.test(r[0] || ''));
+    if (start < 0) throw new Error('Your reply sheet is missing the "COMMENT LIST STARTS" row');
+    for (let k = Math.max(0, typeRow + 1); typeRow >= 0 && k < start; k++) {
+      if (/^close comment/i.test((rows[k][0] || '').trim())) close = (rows[k][1] || '').trim();
+    }
+    for (let k = start + 1; k < rows.length; k++) {
+      const title = (rows[k][0] || '').trim(), text = rows[k][1] || '';
+      const status = (rows[k][2] || '').trim().toUpperCase();
+      if (status === 'GROUP TITLE' || status === 'BLANK LINE' || status === 'REMOVED' || !title) continue;
+      if (status === 'CUSTOM VAR') { vars[title.replace(/\$/g, '').trim()] = text; continue; }
+      list.push({ title, text, state: status.replace(/[\s_-]/g, '') === 'SOLVED' ? 'solved' : 'not-identified' });
+    }
+    return { list, vars, close };
+  }
+
+  // The same sheet as WME UR Phone Reply, unless you paste another one in Setup
+  const sheetLink = () => {
+    if (S.cfg?.sheet) return S.cfg.sheet;
+    try { return localStorage.getItem('wme-upr-sheet') || ''; } catch { return ''; }
+  };
+  function loadReplies() {
+    const v = sheetLink(), m = v.match(/\/d\/([\w-]+)/), id = m ? m[1] : v.trim();
+    if (!id) return Promise.reject(new Error('No reply sheet yet. Tap the gear and paste your reply sheet link.'));
+    const url = `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv&sheet=${SHEET_TAB}`;
+    const get = typeof GM !== 'undefined' && GM.xmlHttpRequest
+      ? new Promise((resolve, reject) => GM.xmlHttpRequest({
+        method: 'GET', url, timeout: 20000,
+        onload: r => (r.status === 200 ? resolve(r.responseText) : reject(new Error(`reply sheet: HTTP ${r.status}`))),
+        onerror: () => reject(new Error('reply sheet: network error')),
+        ontimeout: () => reject(new Error('reply sheet timed out')),
+      }))
+      : fetch(url).then(r => { if (!r.ok) throw new Error(`reply sheet: HTTP ${r.status}`); return r.text(); });
+    return get.then(text => buildReplies(parseCsv(text)));
+  }
+
+  const blacklisted = r => { const f = S.data.flags[r.id]?.flags || []; return f.includes('urmp-bl') && !f.includes('urmp-wl'); };
+  const linkFor = r => `https://www.waze.com/editor?env=usa&lon=${(+r.lon).toFixed(5)}&lat=${(+r.lat).toFixed(5)}&zoomLevel=17&mapUpdateRequest=${r.id}`;
+
+  function fillReply(text, r, replies, me) {
+    const now = new Date(), drive = new Date(r.t), desc = bodyWithoutCode(r.desc);
+    const date = { month: '2-digit', day: '2-digit', year: 'numeric' }, casual = { month: 'long', day: '2-digit' };
+    const time = { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' };
+    const greet = now.getHours() < 12 ? 'morning' : now.getHours() < 17 ? 'afternoon' : 'evening';
+    const daysAgo = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(drive).setHours(0, 0, 0, 0)) / 864e5);
+    const values = {
+      USERNAME: me, URID: String(r.id), URTYPE: TYPE_WORDS[r.ty] || null, PERMALINK: linkFor(r),
+      CURRENTDATE_DAY_OF_WEEK: now.toLocaleDateString(undefined, { weekday: 'long' }),
+      CURRENTDATE_DATE: now.toLocaleDateString(undefined, date), CURRENTDATE_DATE_CASUAL: now.toLocaleDateString(undefined, casual),
+      CURRENTDATE_TIME: now.toLocaleTimeString(undefined, time), CURRENTDATE_TIME_CASUAL: greet,
+      DRIVEDATE_DAY_OF_WEEK: drive.toLocaleDateString(undefined, { weekday: 'long' }),
+      DRIVEDATE_DATE: drive.toLocaleDateString(undefined, date), DRIVEDATE_DATE_CASUAL: drive.toLocaleDateString(undefined, casual),
+      DRIVEDATE_TIME: drive.toLocaleTimeString(undefined, time),
+      DRIVEDATE_DAYS_AGO: daysAgo <= 0 ? 'today' : daysAgo === 1 ? 'yesterday' : `${daysAgo} days ago`,
+    };
+    let out = text.replace(/"?\$URD\$"?/g, desc ? `"${desc}"` : '');
+    for (let i = 0; i < 10; i++) {
+      const next = out.replace(/\$([A-Z0-9_]+)\$/g, (m, n) => (n in replies.vars ? replies.vars[n] : values[n] ?? m));
+      if (next === out) break;
+      out = next;
+    }
+    return { text: out.trim(), left: [...new Set(out.match(/\$[A-Z0-9_]+\$/g) || [])] };
+  }
+
+  function noReplyFor(r, has, replies) {
+    const named = t => t && replies.list.find(x => x.title.toLowerCase() === t.toLowerCase());
+    const special = has('speedlimit') || r.ty === 23 || speedLimitText(`${r.desc}\n${r.rep}`) ? named('Speed Limit - no details')
+      : r.ty === 7 ? named('Incorrect address -- no reply') : null;
+    return special || named('No Reply Close') || named(replies.close) || replies.list.find(x => x.title.toLowerCase().includes('no reply'));
+  }
+
+  // Works out what would be closed. Every candidate is read fresh from Waze first. Nothing is changed.
+  async function planSweep(list, flags, replies, progress) {
+    const ses = await getJson('/Descartes/app/Session?language=en');
+    const me = ses.userName;
+    if (!me) throw new Error('Not signed in to Waze.');
+    const rows = list.rows.filter(r => !S.closed[r.id] && !blacklisted(r));
+    const byId = new Map(rows.map(r => [r.id, r]));
+    const flagsOf = id => flags[id]?.flags || [];
+    const keeperOf = r => Number((flagsOf(r.id).find(f => f.startsWith('dupe-of:')) || '').slice(8)) || r.dupeOf || 0;
+
+    const cands = [];
+    for (const r of rows) {
+      const f = flagsOf(r.id);
+      if (['mapwork', 'missingroad', 'watching', 'edrep'].some(x => f.includes(x))) continue;
+      if (f.includes('dupe') || (r.dupeOf && !f.includes('iua-nodupe'))) cands.push({ r, cat: 'dupes', keep: keeperOf(r) });
+      else {
+        const last = r.cm[r.cm.length - 1];
+        if (last && r.cm.every(c => c[0] === 'system') && Date.now() - last[1] >= 72 * 3600e3) cands.push({ r, cat: 'mt' });
+      }
+    }
+
+    // Fresh comments and open/closed state for each candidate and each keeper
+    const fresh = new Map();
+    const read = async id => {
+      if (fresh.has(id)) return;
+      const r = byId.get(id);
+      const info = { cmts: null, editorReport: false, open: false };
+      fresh.set(id, info);
+      const j = await getJson(`/Descartes/app/MapProblems/UpdateRequests?ids=${id}`);
+      const session = objects(j.updateRequestSessions).find(x => x.id === id);
+      const users = new Map(objects(j.users).map(u => [u.id, u]));
+      info.cmts = (session?.comments || []).slice().sort((a, b) => a.createdOn - b.createdOn).map(c => {
+        const u = users.get(c.userID), uid = Number(c.userID);
+        const role = uid === MAP_TEAM || (uid <= 0 && isMapTeamText(c.text)) ? 'system'
+          : !u?.userName ? 'reporter' : u.userName === me ? 'me' : u.rank >= 1 && u.rank <= 5 ? 'editor' : 'reporter';
+        return { role, time: c.createdOn, userID: c.userID };
+      });
+      // An editor who is in the UR's user list without having commented filed the report
+      const talked = new Set(info.cmts.map(c => c.userID));
+      info.editorReport = [...users.values()].some(u => u.id !== MAP_TEAM && u.id > 0 && u.rank >= 1 && u.rank <= 5 && !talked.has(u.id));
+      const lon = +r.lon, lat = +r.lat;
+      const bbox = [lon - 0.001, lat - 0.001, lon + 0.001, lat + 0.001].map(n => n.toFixed(6)).join(',');
+      const t = await getJson(`/Descartes/app/Features?language=en&mapUpdateRequestFilter=3%2C0&mapComments=false&bbox=${bbox}`);
+      const u = objects(t.mapUpdateRequests).find(x => x.id === id);
+      info.open = !!u && u.open && !u.resolvedOn;
+    };
+    const ids = [...new Set(cands.flatMap(c => [c.r.id, c.keep].filter(id => id && byId.has(id))))];
+    let next = 0, done = 0;
+    await Promise.all([0, 1, 2, 3].map(async () => {
+      while (next < ids.length) {
+        const id = ids[next++];
+        try { await read(id); } catch { fresh.set(id, { cmts: null }); }
+        progress(`Checking ${++done}/${ids.length}`);
+      }
+    }));
+
+    const items = [], skipped = {};
+    const skip = why => { skipped[why] = (skipped[why] || 0) + 1; };
+    for (const { r, cat, keep } of cands) {
+      const info = fresh.get(r.id), cur = flags[r.id], f = flagsOf(r.id);
+      if (!info.cmts) { skip('could not check'); continue; }
+      if (!info.open) { skip('already closed'); continue; }
+      const commented = role => info.cmts.some(c => c.role === role);
+      if (info.editorReport) { skip('editor report'); continue; }
+      if (!commented('me') && !f.includes('pcoff') && commented('editor')) { skip('popcorn'); continue; }
+      const v = scanView(r, cur);
+      const note = (cur?.note || '').trim();
+      let reply, text, left = [], checked = true;
+      if (cat === 'dupes') {
+        if (commented('reporter')) { skip('Wazer replied'); continue; }
+        const k = keep && byId.get(keep);
+        if (keep && !(k && fresh.get(keep)?.open)) { skip('keeper closed or not on list'); continue; }
+        if (keep && fresh.get(keep).editorReport) { skip('editor report'); continue; }
+        reply = replies.list.find(x => x.title.toLowerCase().includes('duplicate')) || replies.list.find(x => x.title.toLowerCase().includes('dupe'))
+          || { title: 'Duplicate Report', state: 'not-identified', text: 'Thank you for your report. This report duplicates another report from the same trip, so we are closing this one and handling the issue on the other report.' };
+        ({ text, left } = fillReply(reply.text, r, replies, me));
+        if (k) text += `\n\nDuplicate of: ${linkFor(k)}`;
+        else checked = false;   // flagged by hand with no keeper: you decide
+        reply = { ...reply, state: 'not-identified' };
+      } else {
+        const last = info.cmts[info.cmts.length - 1];
+        if (!last || !info.cmts.every(c => c.role === 'system') || Date.now() - last.time < 72 * 3600e3) { skip('new reply or under 72 h'); continue; }
+        if (note || ['priority', 'asked'].some(x => f.includes(x))) { skip('note or flag'); continue; }
+        if (v.has('closure') || v.has('maybeclosure') || closureSaid(r.desc, TYPE_NAMES[r.ty] || '')) { skip('closure'); continue; }
+        if (autoState(r.desc, [])) { skip('camera / stop sign / train'); continue; }
+        reply = noReplyFor(r, v.has, replies);
+        if (!reply) { skip('no reply in your sheet'); continue; }
+        ({ text, left } = fillReply(reply.text, r, replies, me));
+        if (bodyWithoutCode(r.desc)) checked = false;   // it has a description: tick it yourself
+      }
+      if (left.length || !text) { skip(`reply has ${left.join(' ') || 'no text'}`); continue; }
+      items.push({ id: r.id, cat, keep, lon: r.lon, lat: r.lat, t: r.t, desc: r.desc, title: reply.title, state: reply.state, text, seen: info.cmts.length, checked });
+    }
+    return { items, skipped };
+  }
+
+  // Talking to the closer script: plain strings in DOM events, which cross between the two script worlds
+  const toCloser = (name, data) => document.dispatchEvent(new CustomEvent(name, { detail: JSON.stringify(data) }));
+  function closerVersion() {
+    return new Promise(resolve => {
+      const done = v => { document.removeEventListener('iua-pong', on); resolve(v); };
+      const on = e => done(String(e.detail));
+      document.addEventListener('iua-pong', on);
+      setTimeout(() => done(''), 500);
+      toCloser('iua-ping', {});
+    });
+  }
+
+  async function sweep() {
+    if (S.busy) return;
+    S.busy = 'Starting sweep'; S.msg = ''; render();
+    try {
+      const replies = await loadReplies();
+      if (S.data.list?.source !== 'phone') {
+        S.busy = ''; await scan();
+        if (S.data.list?.source !== 'phone') return;
+        S.busy = 'Checking';
+      }
+      const flags = await allFlags();
+      S.data.flags = flags; store.set('data', S.data);
+      const plan = await planSweep(S.data.list, flags, replies, t => { S.busy = t; render(); });
+      S.sweep = { ...plan, closer: await closerVersion(), running: false, status: '', results: {}, finished: false };
+      root.scrollTop = 0;
+    } catch (e) {
+      S.msg = `Sweep failed: ${e.message}`;
+    }
+    S.busy = ''; render();
+  }
+
+  let lock = null;
+  async function startClosing() {
+    const jobs = S.sweep.items.filter(i => i.checked);
+    if (!jobs.length || S.sweep.running) return;
+    Object.assign(S.sweep, { running: true, status: 'Starting', results: {} });
+    render();
+    try { lock = await navigator.wakeLock?.request('screen'); } catch { /* not allowed */ }
+    toCloser('iua-close', { jobs: jobs.map(({ id, lon, lat, text, state, seen, cat }) => ({ id, lon, lat, text, state, seen, cat })) });
+  }
+  document.addEventListener('iua-log', e => {
+    if (!S.sweep) return;
+    let m; try { m = JSON.parse(e.detail); } catch { return; }
+    if (m.status !== undefined) S.sweep.status = m.status;
+    if (m.id) S.sweep.results[m.id] = { ok: m.ok, why: m.why };
+    if (m.id && (m.ok || m.why === 'already closed')) { S.closed[m.id] = Date.now(); store.set('closed', S.closed); }
+    if (m.finished) { S.sweep.running = false; S.sweep.finished = true; lock?.release().catch(() => {}); }
+    render();
+  });
+
+  function sweepView() {
+    const W = S.sweep, picked = W.items.filter(i => i.checked).length;
+    const closed = Object.values(W.results).filter(x => x.ok).length;
+    const card = i => {
+      const res = W.results[i.id];
+      const box = el('input', { type: 'checkbox', onchange: () => { i.checked = box.checked; render(); } });
+      box.checked = i.checked; box.disabled = W.running || W.finished;
+      return el('div', { class: 'item' },
+        el('label', {}, box, el('b', {}, ` ${ageOf(i.t).age} · #${i.id}`)),
+        el('div', {}, i.desc || '(no description)'),
+        i.cat === 'dupes' && i.keep ? el('div', { class: 'dim' }, `Keeping #${i.keep}`) : null,
+        el('details', {}, el('summary', {}, `Reply: ${i.title} (${i.state === 'solved' ? 'Solved' : 'Not identified'})`), el('div', { class: 'full' }, i.text)),
+        res ? el('div', { class: res.ok ? 'ok' : 'msg' }, res.ok ? 'Closed' : res.why) : null);
+    };
+    const section = (cat, label) => {
+      const items = W.items.filter(i => i.cat === cat);
+      return items.length ? el('div', {}, el('h3', {}, `${label} (${items.length})`), items.map(card)) : null;
+    };
+    const skipped = Object.entries(W.skipped).map(([why, n]) => `${n} ${why}`).join(', ');
+    return [
+      el('img', { class: 'banner', src: BANNER, alt: 'WME Phone UR Assist' }),
+      el('div', { class: 'bar' },
+        W.finished ? el('b', { class: 'grow' }, `${closed} closed`)
+          : W.running ? [el('span', { class: 'grow' }, W.status), btn('Stop', () => toCloser('iua-stop', {}))]
+            : [btn(`Close ${picked}`, startClosing, 'grow go2'), btn('Cancel', () => { S.sweep = null; render(); })],
+        W.finished ? btn('Done', () => { S.sweep = null; render(); }) : null),
+      W.finished && W.status ? el('div', { class: 'msg' }, W.status) : null,
+      !W.closer ? el('div', { class: 'msg' }, 'Closing needs the second script, iPhone UR Assist Closer. Install it, reload this page, and Sweep again.') : null,
+      skipped ? el('div', { class: 'dim' }, `Left alone: ${skipped}`) : null,
+      W.items.length ? el('div', {}, section('mt', '72-hour Map Team only'), section('dupes', 'Duplicates')) : el('div', {}, 'Nothing to sweep.'),
+    ];
+  }
+
   const store = {
     get(k, d) { try { const v = localStorage.getItem('iua-' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem('iua-' + k, JSON.stringify(v)); } catch { /* storage blocked or full */ } },
@@ -440,7 +729,7 @@
     sort: store.get('sort', null),   // null = UR-MP's order, else { col, dir }
     closed: store.get('closed', {}),   // URs Waze says are closed since the list was made
     tapped: store.get('tapped', {}),   // URs opened from the list, rechecked when you come back
-    peek: false, open: 0, busy: '', msg: '', setup: false, draft: null,
+    peek: false, open: 0, busy: '', msg: '', setup: false, draft: null, sweep: null,
   };
 
   function post(body) {
@@ -602,6 +891,14 @@
   #iua .banner{display:block;width:100%;height:auto;aspect-ratio:4/1;border-radius:8px;margin-top:4px}
   #iua button.gear{background:none;border:0;box-shadow:none;color:#80868b;padding:8px}
   #iua .dim{color:#5f6368}
+  #iua h3{font-size:13px;margin:10px 0 4px}
+  #iua .item{border:1px solid #9aa0a6;border-radius:8px;padding:6px;margin:6px 0;overflow-wrap:anywhere}
+  #iua .item label{display:flex;gap:6px;align-items:center;min-height:28px}
+  #iua .item input[type=checkbox]{width:22px;height:22px;margin:0}
+  #iua .item summary{color:#1a73e8;padding:4px 0}
+  #iua .item .full{white-space:pre-wrap}
+  #iua .item .ok{color:#188038;font-weight:700}
+  #iua button.go2{background:#d93025;color:#fff;border-color:#a50e0e;box-shadow:0 2px 0 #a50e0e;font-weight:700;min-height:36px}
   #iua .msg{background:#fff4e5;border:1px solid #f28c00;border-radius:6px;padding:6px;margin:6px 0}
   #iua .ic{display:inline-block;width:16px;height:16px;flex:none}
   #iua .ic svg{width:100%;height:100%;display:block}
@@ -630,14 +927,16 @@
   function setupView() {
     const url = el('input', { type: 'url', placeholder: 'Apps Script web app URL (ends in /exec)', autocapitalize: 'off' });
     const secret = el('input', { type: 'password', placeholder: 'Secret word', autocapitalize: 'off' });
-    url.value = S.cfg?.url || ''; secret.value = S.cfg?.secret || '';
+    const sheet = el('input', { type: 'url', placeholder: 'Reply sheet link (blank = same as UR Phone Reply)', autocapitalize: 'off' });
+    url.value = S.cfg?.url || ''; secret.value = S.cfg?.secret || ''; sheet.value = S.cfg?.sheet || '';
     return [
       el('div', { class: 'bar' }, el('b', {}, 'Setup'), el('span', { class: 'grow' }), el('span', { class: 'dim' }, `v${VERSION}`)),
       el('div', { class: 'dim' }, 'Use the same two things as in the UR Assist tab on your laptop.'),
       url, secret,
+      el('div', { class: 'dim' }, 'For Sweep: your canned reply Google Sheet.'), sheet,
       el('div', { class: 'bar' }, btn('Save and load', () => {
         if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url.value.trim()) || !secret.value) { S.msg = 'Enter the /exec web app URL and the secret word.'; render(); return; }
-        S.cfg = { url: url.value.trim(), secret: secret.value };
+        S.cfg = { url: url.value.trim(), secret: secret.value, sheet: sheet.value.trim() };
         store.set('cfg', S.cfg);
         S.setup = false;
         refresh();
@@ -696,7 +995,6 @@
 
   function listView() {
     const list = S.data.list;
-    const blacklisted = r => { const f = S.data.flags[r.id]?.flags || []; return f.includes('urmp-bl') && !f.includes('urmp-wl'); };
     const rows = (list?.rows || []).filter(r => !S.closed[r.id] && !(r.cm && blacklisted(r)))
       .map(r => (r.cm ? Object.assign(r, ageOf(r.t)) : r)).map(r => ({ r, v: view(r) }));
     const hiddenBy = x => (S.hide.blank && x.v.k.blank) || CHIPS.some(([key]) => S.hide[key] && x.v.k[key]);
@@ -729,7 +1027,7 @@
       el('img', { class: 'banner', src: BANNER, alt: 'WME Phone UR Assist' }),
       el('div', { class: 'bar' },
         el('span', { class: 'dim' }, `v${VERSION}`), el('span', { class: 'grow' }),
-        btn('Scan', scan), btn('Refresh', refresh)),
+        btn('Sweep', sweep), btn('Scan', scan), btn('Refresh', refresh)),
       el('div', { class: 'dim' }, `${list?.source === 'phone' ? 'Scanned on this phone' : 'List from laptop'}: ${when}`),
       el('div', { class: 'bar' },
         btn(`No-Desc / Map Team ${S.hide.blank ? 'hidden' : 'hide'} (${count('blank')})`, () => toggle('blank'), 'grow' + (S.hide.blank ? ' on' : '')),
@@ -750,7 +1048,7 @@
     root.replaceChildren(el('div', { class: 'wrap' },
       S.busy ? el('div', { class: 'msg' }, `${S.busy}...`) : null,
       S.msg ? el('div', { class: 'msg' }, S.msg) : null,
-      !S.cfg || S.setup ? setupView() : listView()));
+      !S.cfg || S.setup ? setupView() : S.sweep ? sweepView() : listView()));
     root.scrollTop = top;
   }
 

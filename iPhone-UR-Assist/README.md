@@ -10,3 +10,9 @@ Your UR-MP list on the iPhone (Safari with a userscript extension): icons, hide 
 Open `https://www.waze.com/editor?env=usa&iphoneur=1` and enter your web app URL and secret word.
 
 Author: TxAgBQ. License: MIT.
+
+Sweep: needs both scripts installed (iPhone-UR-Assist and iPhone-UR-Assist-Closer). Tap Sweep for a preview of
+72-hour Map Team only URs and duplicates, untick any you want to keep, then tap Close. Each one is rechecked, gets your
+sheet reply, is marked Not identified (or Solved if the reply says so) and saved. It stops at the first error.
+Replies come from the same Google Sheet as WME UR Phone Reply, or the link you paste behind the gear.
+Keep the screen on until it finishes.
