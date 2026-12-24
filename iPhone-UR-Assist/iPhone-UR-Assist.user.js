@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         iPhone UR Assist
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.23.08
+// @version      2026.12.23.09
 // @description  Your UR-MP list on the iPhone with UR Assist icons, hide filters, flags and notes. Tap the target to open a UR.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -21,7 +21,7 @@
 // Open https://www.waze.com/editor?env=usa&iphoneur=1 in Safari (bookmark it). The list covers WME.
 (function () {
   'use strict';
-  const VERSION = '2026.12.23.08';
+  const VERSION = '2026.12.23.09';
   const q = new URLSearchParams(location.search);
   if (q.get('iphoneur') !== '1' || document.getElementById('iua')) return;
 
@@ -482,24 +482,41 @@
     return { list, vars, close };
   }
 
-  // The same sheet as WME UR Phone Reply, unless you paste another one in Setup
-  const sheetLink = () => {
-    if (S.cfg?.sheet) return S.cfg.sheet;
-    try { return localStorage.getItem('wme-upr-sheet') || ''; } catch { return ''; }
-  };
-  function loadReplies() {
-    const v = sheetLink(), m = v.match(/\/d\/([\w-]+)/), id = m ? m[1] : v.trim();
-    if (!id) return Promise.reject(new Error('No reply sheet yet. Tap the gear and paste your reply sheet link.'));
-    const url = `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv&sheet=${SHEET_TAB}`;
-    const get = typeof GM !== 'undefined' && GM.xmlHttpRequest
-      ? new Promise((resolve, reject) => GM.xmlHttpRequest({
-        method: 'GET', url, timeout: 20000,
-        onload: r => (r.status === 200 ? resolve(r.responseText) : reject(new Error(`reply sheet: HTTP ${r.status}`))),
-        onerror: () => reject(new Error('reply sheet: network error')),
-        ontimeout: () => reject(new Error('reply sheet timed out')),
-      }))
-      : fetch(url).then(r => { if (!r.ok) throw new Error(`reply sheet: HTTP ${r.status}`); return r.text(); });
-    return get.then(text => buildReplies(parseCsv(text)));
+  // Your Setup link first, then the one saved by WME UR Phone Reply, then UR Assist's standard sheet.
+  // The first one that really holds a reply list wins, and the preview says which it was.
+  const DEFAULT_SHEET = '15cyUyhrIuQHYcJ62lpn9MvGLWxPBZBb6dFfYpEmcfRg';
+  function sheetChoices() {
+    let phone = '';
+    try { phone = localStorage.getItem('wme-upr-sheet') || ''; } catch { /* storage blocked */ }
+    return [['the sheet in Setup', S.cfg?.sheet], ['the UR Phone Reply sheet', phone], ['the standard UR Assist sheet', DEFAULT_SHEET]]
+      .map(([name, v]) => { const m = String(v || '').match(/\/d\/([\w-]+)/); return { name, id: m ? m[1] : String(v || '').trim() }; })
+      .filter((c, i, all) => c.id && all.findIndex(o => o.id === c.id) === i);
+  }
+  const gmGet = url => new Promise((resolve, reject) => GM.xmlHttpRequest({
+    method: 'GET', url, timeout: 20000,
+    onload: r => (r.status === 200 ? resolve(r.responseText) : reject(new Error(`HTTP ${r.status}`))),
+    onerror: () => reject(new Error('network error')),
+    ontimeout: () => reject(new Error('timed out')),
+  }));
+  const pageGet = url => fetch(url).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); });
+
+  async function loadReplies() {
+    const failed = [];
+    for (const { name, id } of sheetChoices()) {
+      const url = `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv&sheet=${SHEET_TAB}`;
+      let why = '';
+      // A plain request first (what UR Phone Reply does), then the userscript one
+      for (const get of [pageGet, typeof GM !== 'undefined' && GM.xmlHttpRequest ? gmGet : null]) {
+        if (!get) continue;
+        try {
+          const text = await get(url);
+          try { return { ...buildReplies(parseCsv(text)), from: name, skipped: failed }; }
+          catch { why = `got "${text.replace(/\s+/g, ' ').slice(0, 40)}"`; }
+        } catch (e) { why = e.message; }
+      }
+      failed.push(`${name} (${why})`);
+    }
+    throw new Error(`No reply list found. Tried ${failed.join('; ')}`);
   }
 
   const blacklisted = r => { const f = S.data.flags[r.id]?.flags || []; return f.includes('urmp-bl') && !f.includes('urmp-wl'); };
@@ -658,7 +675,7 @@
       const flags = await allFlags();
       S.data.flags = flags; store.set('data', S.data);
       const plan = await planSweep(S.data.list, flags, replies, t => { S.busy = t; render(); });
-      S.sweep = { ...plan, closer: await closerVersion(), running: false, status: '', results: {}, finished: false };
+      S.sweep = { ...plan, replyNote: `Replies from ${replies.from}.` + (replies.skipped.length ? ` Skipped ${replies.skipped.join('; ')}.` : ''), closer: await closerVersion(), running: false, status: '', results: {}, finished: false };
       root.scrollTop = 0;
     } catch (e) {
       S.msg = `Sweep failed: ${e.message}`;
@@ -713,6 +730,7 @@
         W.finished ? btn('Done', () => { S.sweep = null; render(); }) : null),
       W.finished && W.status ? el('div', { class: 'msg' }, W.status) : null,
       !W.closer ? el('div', { class: 'msg' }, 'Closing needs the second script, iPhone UR Assist Closer. Install it, reload this page, and Sweep again.') : null,
+      el('div', { class: 'dim' }, W.replyNote),
       skipped ? el('div', { class: 'dim' }, `Left alone: ${skipped}`) : null,
       W.items.length ? el('div', {}, section('mt', '72-hour Map Team only'), section('dupes', 'Duplicates')) : el('div', {}, 'Nothing to sweep.'),
     ];
