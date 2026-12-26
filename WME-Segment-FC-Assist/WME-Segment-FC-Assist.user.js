@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         WME Segment FC Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.25.01
+// @version      2026.12.25.02
 // @description  Highlights Texas segments whose road type differs from TxDOT's functional classification, plus frontage roads (Minor Hwy, routing one type higher), and helps fix them (review a checklist, apply, then save in WME yourself).
 // @author       TxAgBQ
 // @license      MIT
@@ -51,7 +51,7 @@
   'use strict';
   const SCRIPT_ID = 'wme-segment-fc-assist';
   const SCRIPT_NAME = 'WME Segment FC Assist';
-  const VERSION = '2026.12.25.01';
+  const VERSION = '2026.12.25.02';
   const LAYER_NAME = 'FC Assist';
   const HOVER_LAYER = 'FC Assist hover';
   const TX_URL = 'https://services.arcgis.com/KTcxiTD9dsQw4r7Z/ArcGIS/rest/services/TxDOT_Functional_Classification/FeatureServer/0/query';
@@ -59,7 +59,7 @@
   const FR_COLOR = '#ff8c00', OVER_COLOR = '#b266ff';   // orange: frontage fix; purple: +1 that is not called for
   const DIV_TYPES = new Set([2, 3, 6]), DIV_TOL_M = 25;   // divided-highway carriageways: road types checked and how far from the TxDOT centreline they may lie
   const MIN_ZOOM = 15, TOL_M = 8, MIN_IN = 0.9, MIN_PAR = 0.8, MAX_ANGLE = 25, STEP_M = 10, CELL_M = 40;
-  const PAD = 0.3, CACHE_MS = 10 * 60 * 1000, MAX_PAGES = 6;
+  const PAD = 0.55, CACHE_MS = 10 * 60 * 1000, MAX_PAGES = 6;
   const SKIP_TYPES = new Set([4, 5, 8, 9, 10, 15, 16, 17, 18, 19, 20, 22]);
   const TYPE_NAME = { 1: 'Street', 2: 'Primary Street', 3: 'Freeway', 6: 'Major Hwy', 7: 'Minor Hwy' };
   const TYPE_COLOR = { 3: '#ff00c5', 6: '#00c8ff', 7: '#4ce600', 2: '#cfae0e' };
@@ -69,7 +69,7 @@
   const LOCK_BY_TYPE = { 1: 0, 2: 1, 7: 2, 6: 3, 3: 4 };
 
   let sdk = null, userRank = 0, groups = [], lastScan = null;
-  const txCache = [], TX_CACHE_MAX = 12;
+  const txCache = [], txInFlight = [], TX_CACHE_MAX = 16;
   let hoverTimer = null, hoverGroup = null, hoverPhase = 1, hoverBusy = false, hoverSeq = 0;
   let scanning = false, rescan = false, applying = false, timer = null, epoch = 0;
   let minimized = false;   // set from the saved setting when the UI is built (setMinimized)
@@ -122,24 +122,28 @@
         return c;
       }
     }
+    for (const f of txInFlight) {
+      if (w >= f.bbox[0] && s >= f.bbox[1] && e <= f.bbox[2] && n <= f.bbox[3]) return f.promise;
+    }
     const dw = (e - w) * PAD, dh = (n - s) * PAD;
     const bbox = [w - dw, s - dh, e + dw, n + dh];
-    let feats = [], offset = 0, truncated = false;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const p = new URLSearchParams({
-        f: 'json', where: TX_WHERE, geometry: bbox.join(','), geometryType: 'esriGeometryEnvelope', inSR: '4326', outSR: '4326',
-        spatialRel: 'esriSpatialRelIntersects', outFields: 'RTE_PRFX,RTE_NBR,RDBD_TYPE,F_SYSTEM', returnGeometry: 'true',
-        resultOffset: String(offset), resultRecordCount: '1000', orderByFields: 'OBJECTID',
-      });
-      const res = await fetch(TX_URL + '?' + p.toString());
-      if (!res.ok) throw new Error('TxDOT service HTTP ' + res.status);
-      const j = await res.json();
-      if (j.error) throw new Error('TxDOT service: ' + (j.error.message || 'error'));
-      const f = j.features || [];
-      feats = feats.concat(f);
-      if (!j.exceededTransferLimit) { truncated = false; break; }
-      offset += f.length; truncated = true;
-    }
+    const work = (async () => {
+      let feats = [], offset = 0, truncated = false;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const p = new URLSearchParams({
+          f: 'json', where: TX_WHERE, geometry: bbox.join(','), geometryType: 'esriGeometryEnvelope', inSR: '4326', outSR: '4326',
+          spatialRel: 'esriSpatialRelIntersects', outFields: 'RTE_PRFX,RTE_NBR,RDBD_TYPE,F_SYSTEM', returnGeometry: 'true',
+          geometryPrecision: '5', resultOffset: String(offset), resultRecordCount: '1000', orderByFields: 'OBJECTID',
+        });
+        const res = await fetch(TX_URL + '?' + p.toString());
+        if (!res.ok) throw new Error('TxDOT service HTTP ' + res.status);
+        const j = await res.json();
+        if (j.error) throw new Error('TxDOT service: ' + (j.error.message || 'error'));
+        const f = j.features || [];
+        feats = feats.concat(f);
+        if (!j.exceededTransferLimit) { truncated = false; break; }
+        offset += f.length; truncated = true;
+      }
     const lat0 = (s + n) / 2, kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
     const toXY = (c) => [c[0] * kx, c[1] * ky];
     // Split mainline roadbeds from frontage roadbeds (A*, X*). A frontage line counts only when the main roadbed of the
@@ -192,13 +196,18 @@
       if (pf !== undefined && pf <= 3) { frF.push(f); return; }
       if (besideBig(f)) frF.push(f);   // e.g. FM 1093 frontage roadbeds along Westpark Tollway (TL 32): the route numbers differ
     });
-    const entry = {
-      ts: Date.now(), bbox, lines: mainF.map((f) => f.attributes), grid: buildGrid(mainF, toXY), toXY, truncated,
-      fr: { lines: frF.map((f) => f.attributes), grid: buildGrid(frF, toXY), toXY },
-    };
-    txCache.push(entry);
-    if (txCache.length > TX_CACHE_MAX) txCache.shift();
-    return entry;
+      const entry = {
+        ts: Date.now(), bbox, lines: mainF.map((f) => f.attributes), grid: buildGrid(mainF, toXY), toXY, truncated,
+        fr: { lines: frF.map((f) => f.attributes), grid: buildGrid(frF, toXY), toXY },
+      };
+      txCache.push(entry);
+      if (txCache.length > TX_CACHE_MAX) txCache.shift();
+      return entry;
+    })();
+    const holder = { bbox, promise: work };
+    txInFlight.push(holder);
+    try { return await work; }
+    finally { const idx = txInFlight.indexOf(holder); if (idx >= 0) txInFlight.splice(idx, 1); }
   }
 
   function densify(coords, toXY) {
@@ -479,47 +488,56 @@
       }
       const data = await loadTx(load);
       let res = await analyzeSegments(all, data, wSegNameFast, { loaded: ext, vis });
-      if (res.unsure.size) {
-        const open = res.frHits.filter((h) => res.unsure.has(h.seg.id)).map((h) => h.seg).filter((sg) => {
-          const m = midOf(sg);
-          if ((sweep.clearing || sweep.review) && !(sweep.found.has(sg.id) || sweep.add.has(sg.id))) return false;   // fixing only ever touches listed segments
-          return m[0] >= ext[0] && m[0] <= ext[2] && m[1] >= ext[1] && m[1] <= ext[3];
-        });
-        if (open.length) res = await analyzeSegments(all, data, wSegNameFast, { loaded: ext, vis, known: await resolveOpen(open) });
+      const open = res.unsure.size ? res.frHits.filter((h) => res.unsure.has(h.seg.id)).map((h) => h.seg).filter((sg) => {
+        const m = midOf(sg);
+        if ((sweep.clearing || sweep.review) && !(sweep.found.has(sg.id) || sweep.add.has(sg.id))) return false;
+        return m[0] >= ext[0] && m[0] <= ext[2] && m[1] >= ext[1] && m[1] <= ext[3];
+      }) : [];
+      if (open.length && (sweep.clearing || sweep.review)) {
+        res = await analyzeSegments(all, data, wSegNameFast, { loaded: ext, vis, known: await resolveOpen(open) });
       }
-      const { mism, frHits, plus, checked } = res;
-      // Only list what is on screen: WME keeps more data loaded than the view shows, and the TxDOT area has a margin.
-      // (The frontage runs above are traced through all loaded segments, so connections off screen still count.)
-      lastScan = { at: new Date().toISOString(), zoom, ext, load, vis, dataBbox: data.bbox, dataAgeSec: Math.round((Date.now() - data.ts) / 1000), mainLines: data.lines.length, frontageLines: data.fr.lines.length, truncated: !!data.truncated, loaded: all.length, compared: checked, frontageHits: frHits.map((h) => h.seg.id), plusIds: [...plus], mismatches: mism.map((m) => m.seg.id) };
-      const inView = (sg) => {
-        let x0 = 180, y0 = 90, x1 = -180, y1 = -90;
-        for (const [x, y] of sg.geometry.coordinates) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-        return x1 >= vis[0] && x0 <= vis[2] && y1 >= vis[1] && y0 <= vis[3];
+      const applyScanResult = async (curRes) => {
+        const { mism, frHits, plus, checked } = curRes;
+        lastScan = { at: new Date().toISOString(), zoom, ext, load, vis, dataBbox: data.bbox, dataAgeSec: Math.round((Date.now() - data.ts) / 1000), mainLines: data.lines.length, frontageLines: data.fr.lines.length, truncated: !!data.truncated, loaded: all.length, compared: checked, frontageHits: frHits.map((h) => h.seg.id), plusIds: [...plus], mismatches: mism.map((m) => m.seg.id) };
+        const inView = (sg) => {
+          let x0 = 180, y0 = 90, x1 = -180, y1 = -90;
+          for (const [x, y] of sg.geometry.coordinates) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+          return x1 >= vis[0] && x0 <= vis[2] && y1 >= vis[1] && y0 <= vis[3];
+        };
+        const visible = mism.filter((q) => inView(q.seg));
+        const visNames = await Promise.all(visible.map((q) => wSegNameFast(q.seg)));
+        const built = new Map();
+        for (let i = 0; i < visible.length; i++) {
+          const m = visible[i], name = visNames[i];
+          if (/turnaround/i.test(name)) continue;
+          const key = [m.over ? 'OVER' : m.fr ? 'FR' : m.div ? 'DIV' : 'MAIN', m.route, m.seg.roadType, m.exp, m.fr ? m.needRoute : '', name].join('|');
+          let g = built.get(key);
+          if (!g) { g = { key, name, route: m.route, cur: m.seg.roadType, exp: m.exp, fr: !!m.fr, over: !!m.over, div: !!m.div, needType: !!m.needType, needRoute: !!m.needRoute, segs: [], length: 0, checked: !m.div && (m.over || !m.fr || !m.needType), locked: true }; built.set(key, g); }
+          g.segs.push(m.seg); g.length += m.seg.length || 0;
+          if ((m.seg.lockRank || 0) <= userRank) g.locked = false;
+        }
+        if (my !== epoch) { rescan = true; return false; } // an apply happened while scanning; this result is stale
+        const old = new Map(groups.map((g) => [g.key, g.checked]));
+        groups = [...built.values()].sort((a, b) => (a.route + a.name).localeCompare(b.route + b.name));
+        groups.forEach((g) => { if (g.locked) g.checked = false; else if (old.has(g.key)) g.checked = old.get(g.key); });
+        drawLayer();
+        const segCount = groups.reduce((n, g) => n + g.segs.length, 0);
+        if (groups.length) setStatus('amber', groups.length + ' road' + (groups.length === 1 ? '' : 's') + ' with a different class than TxDOT (' + segCount + ' segments)');
+        else if (checked > 0 && !data.truncated) setStatus('green', 'No differences from TxDOT in this view (' + checked + ' segments compared).');   // green: the whole view was checked and all is well
+        else setStatus('idle', 'Nothing to compare with TxDOT in this view' + (data.truncated ? ' (TxDOT data was cut off, zoom in)' : '') + '.');
+        if (data.truncated) statusText += ' TxDOT returned its maximum record count; zoom in for full coverage.';
+        renderPanel();
+        return true;
       };
-      const visible = mism.filter((q) => inView(q.seg));
-      const visNames = await Promise.all(visible.map((q) => wSegNameFast(q.seg)));
-      const built = new Map();
-      for (let i = 0; i < visible.length; i++) {
-        const m = visible[i], name = visNames[i];
-        if (/turnaround/i.test(name)) continue;
-        const key = [m.over ? 'OVER' : m.fr ? 'FR' : m.div ? 'DIV' : 'MAIN', m.route, m.seg.roadType, m.exp, m.fr ? m.needRoute : '', name].join('|');
-        let g = built.get(key);
-        if (!g) { g = { key, name, route: m.route, cur: m.seg.roadType, exp: m.exp, fr: !!m.fr, over: !!m.over, div: !!m.div, needType: !!m.needType, needRoute: !!m.needRoute, segs: [], length: 0, checked: !m.div && (m.over || !m.fr || !m.needType), locked: true }; built.set(key, g); }
-        g.segs.push(m.seg); g.length += m.seg.length || 0;
-        if ((m.seg.lockRank || 0) <= userRank) g.locked = false;
+      if (!(await applyScanResult(res))) return;
+      if (open.length && !(sweep.clearing || sweep.review)) {
+        resolveOpen(open).then(async (known) => {
+          if (my !== epoch || scanning || (!known.plus.size && !known.sure.size)) return;
+          const res2 = await analyzeSegments(all, data, wSegNameFast, { loaded: ext, vis, known });
+          if (my === epoch && !scanning) await applyScanResult(res2);
+        }).catch(() => {});
       }
-      if (my !== epoch) { rescan = true; return; } // an apply happened while scanning; this result is stale
-      const old = new Map(groups.map((g) => [g.key, g.checked]));
-      groups = [...built.values()].sort((a, b) => (a.route + a.name).localeCompare(b.route + b.name));
-      groups.forEach((g) => { if (g.locked) g.checked = false; else if (old.has(g.key)) g.checked = old.get(g.key); });
-      drawLayer();
-      const segCount = groups.reduce((n, g) => n + g.segs.length, 0);
-      if (groups.length) setStatus('amber', groups.length + ' road' + (groups.length === 1 ? '' : 's') + ' with a different class than TxDOT (' + segCount + ' segments)');
-      else if (checked > 0 && !data.truncated) setStatus('green', 'No differences from TxDOT in this view (' + checked + ' segments compared).');   // green: the whole view was checked and all is well
-      else setStatus('idle', 'Nothing to compare with TxDOT in this view' + (data.truncated ? ' (TxDOT data was cut off, zoom in)' : '') + '.');
-      if (data.truncated) statusText += ' TxDOT returned its maximum record count; zoom in for full coverage.';
-      renderPanel();
-      if (store.get('debug', false)) log('scan ms', Math.round(performance.now() - t0), 'compared', checked);
+      if (store.get('debug', false)) log('scan ms', Math.round(performance.now() - t0), 'compared', res.checked);
     } catch (e) {
       console.error('[' + SCRIPT_NAME + ']', e);
       groups = []; clearLayer(); setStatus('red', 'Error: ' + (e && e.message ? e.message : e)); renderPanel();
@@ -1263,13 +1281,25 @@
     }
     return { ids, x: (x0 + x1) / 2, y: (y0 + y1) / 2, ext: e, inView: false };
   }
+  const OL_HALF = 20037508.342789244;
   function wSegmentsFast() {
     const w = window.W;
     if (!w || !w.model || !w.model.segments || !w.model.segments.objects) return null;
     const raw = w.model.segments.getObjectArray(), out = [];
     for (const s of raw) {
-      const a = s && s.attributes, g = a && a.geoJSONGeometry;
-      if (!g || !g.coordinates || g.coordinates.length < 2) return null;
+      const a = s && s.attributes;
+      if (!a) continue;
+      let g = a.geoJSONGeometry;
+      if (!g || !g.coordinates || g.coordinates.length < 2) {
+        const ol = typeof s.getOLGeometry === 'function' ? s.getOLGeometry() : null;
+        const pts = ol && ol.components;
+        if (!pts || pts.length < 2) continue;
+        const coords = [];
+        for (const p of pts) {
+          coords.push([(p.x / OL_HALF) * 180, (Math.atan(Math.exp((p.y / OL_HALF) * Math.PI)) * 360 / Math.PI) - 90]);
+        }
+        g = { type: 'LineString', coordinates: coords };
+      }
       out.push({
         id: a.id, roadType: a.roadType, routingRoadType: a.routingRoadType, lockRank: a.lockRank,
         fromNodeId: a.fromNodeID, toNodeId: a.toNodeID, isTwoWay: !!(a.fwdDirection && a.revDirection),
