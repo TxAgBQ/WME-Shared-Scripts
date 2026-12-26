@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         WME Segment FC Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.25.02
+// @version      2026.12.25.03
 // @description  Highlights Texas segments whose road type differs from TxDOT's functional classification, plus frontage roads (Minor Hwy, routing one type higher), and helps fix them (review a checklist, apply, then save in WME yourself).
 // @author       TxAgBQ
 // @license      MIT
@@ -51,7 +51,7 @@
   'use strict';
   const SCRIPT_ID = 'wme-segment-fc-assist';
   const SCRIPT_NAME = 'WME Segment FC Assist';
-  const VERSION = '2026.12.25.02';
+  const VERSION = '2026.12.25.03';
   const LAYER_NAME = 'FC Assist';
   const HOVER_LAYER = 'FC Assist hover';
   const TX_URL = 'https://services.arcgis.com/KTcxiTD9dsQw4r7Z/ArcGIS/rest/services/TxDOT_Functional_Classification/FeatureServer/0/query';
@@ -59,7 +59,7 @@
   const FR_COLOR = '#ff8c00', OVER_COLOR = '#b266ff';   // orange: frontage fix; purple: +1 that is not called for
   const DIV_TYPES = new Set([2, 3, 6]), DIV_TOL_M = 25;   // divided-highway carriageways: road types checked and how far from the TxDOT centreline they may lie
   const MIN_ZOOM = 15, TOL_M = 8, MIN_IN = 0.9, MIN_PAR = 0.8, MAX_ANGLE = 25, STEP_M = 10, CELL_M = 40;
-  const PAD = 0.55, CACHE_MS = 10 * 60 * 1000, MAX_PAGES = 6;
+  const PAD = 0.2, CACHE_MS = 10 * 60 * 1000, MAX_PAGES = 6;
   const SKIP_TYPES = new Set([4, 5, 8, 9, 10, 15, 16, 17, 18, 19, 20, 22]);
   const TYPE_NAME = { 1: 'Street', 2: 'Primary Street', 3: 'Freeway', 6: 'Major Hwy', 7: 'Minor Hwy' };
   const TYPE_COLOR = { 3: '#ff00c5', 6: '#00c8ff', 7: '#4ce600', 2: '#cfae0e' };
@@ -133,7 +133,7 @@
         const p = new URLSearchParams({
           f: 'json', where: TX_WHERE, geometry: bbox.join(','), geometryType: 'esriGeometryEnvelope', inSR: '4326', outSR: '4326',
           spatialRel: 'esriSpatialRelIntersects', outFields: 'RTE_PRFX,RTE_NBR,RDBD_TYPE,F_SYSTEM', returnGeometry: 'true',
-          geometryPrecision: '5', resultOffset: String(offset), resultRecordCount: '1000', orderByFields: 'OBJECTID',
+          maxAllowableOffset: '0.00003', geometryPrecision: '5', resultOffset: String(offset), resultRecordCount: '1000', orderByFields: 'OBJECTID',
         });
         const res = await fetch(TX_URL + '?' + p.toString());
         if (!res.ok) throw new Error('TxDOT service HTTP ' + res.status);
@@ -227,7 +227,22 @@
   // carriageway runs beside).
   function matchSegment(seg, data, tol) {
     tol = tol || TOL_M;
-    const pts = densify(seg.geometry.coordinates, data.toXY);
+    const coords = seg.geometry.coordinates;
+    if (data.grid.size === 0) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < coords.length; i++) {
+      const p = data.toXY(coords[i]);
+      if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0];
+      if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
+    }
+    const gx0 = Math.floor((x0 - tol) / CELL_M), gx1 = Math.floor((x1 + tol) / CELL_M);
+    const gy0 = Math.floor((y0 - tol) / CELL_M), gy1 = Math.floor((y1 + tol) / CELL_M);
+    if ((gx1 - gx0 + 1) * (gy1 - gy0 + 1) <= 16) {
+      let hit = false;
+      for (let gx = gx0; gx <= gx1 && !hit; gx++) for (let gy = gy0; gy <= gy1; gy++) if (data.grid.has(gridKey(gx, gy))) { hit = true; break; }
+      if (!hit) return null;
+    }
+    const pts = densify(coords, data.toXY);
     const stats = new Map();
     let covered = 0;   // points lying on at least one parallel TxDOT line (a segment can cross where TxDOT changes class, so no single line covers it)
     for (const q of pts) {
