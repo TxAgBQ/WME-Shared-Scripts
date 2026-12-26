@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         iPhone UR Assist
 // @namespace    https://github.com/TxAgBQ
-// @version      2026.12.23.10
+// @version      2026.12.26.01
 // @description  Your UR-MP list on the iPhone with UR Assist icons, hide filters, flags and notes. Tap the target to open a UR.
 // @author       TxAgBQ
 // @match        https://www.waze.com/editor*
@@ -21,7 +21,7 @@
 // Open https://www.waze.com/editor?env=usa&iphoneur=1 in Safari (bookmark it). The list covers WME.
 (function () {
   'use strict';
-  const VERSION = '2026.12.23.10';
+  const VERSION = '2026.12.26.01';
   const q = new URLSearchParams(location.search);
   if (q.get('iphoneur') !== '1' || document.getElementById('iua')) return;
 
@@ -66,6 +66,8 @@
   // Your UR-MP "Texas area" outline [lon,lat]. The scan keeps only URs inside it.
   const AREA = [[-103.0644,36.55543],[-99.94434,36.50246],[-99.92237,31.06411],[-93.48438,31.10175],[-93.44043,30.85685],[-93.792,30.04235],[-93.77002,28.62491],[-100.4057,28.53326],[-100.4478,28.61086],[-100.4922,28.65084],[-100.5008,28.6884],[-100.5685,28.81685],[-100.6323,28.90751],[-100.6673,29.05932],[-100.7628,29.15096],[-100.9962,29.35644],[-101.1411,29.46591],[-101.2475,29.52149],[-101.2846,29.5633],[-101.3698,29.66359],[-101.5267,29.75007],[-101.6369,29.74828],[-101.8188,29.77809],[-102.0495,29.77928],[-102.3778,29.75186],[-102.6744,29.67553],[-102.7695,29.53448],[-102.8014,29.39564],[-102.8625,29.20851],[-103.026,29.08558],[-103.1014,28.97195],[-103.1494,28.96279],[-103.2763,28.96805],[-103.3868,29.01775],[-103.7087,29.17285],[-103.8822,29.27143],[-103.969,29.28617],[-104.073,29.33564],[-104.156,29.38068],[-104.2231,29.46949],[-104.3354,29.51193],[-104.5201,29.64211],[-104.6135,29.82244],[-104.6726,29.91797],[-104.6961,30.02199],[-104.747,30.25699],[-104.849,30.38235],[-104.891,30.54473],[-104.9667,30.60287],[-105.0452,30.67418],[-105.15,30.74468],[-105.2471,30.78646],[-105.3121,30.80747],[-105.386,30.84123],[-105.5505,30.98561],[-105.6353,31.09215],[-105.7061,31.12989],[-105.7653,31.15832],[-105.8604,31.27972],[-105.8857,31.28196],[-105.9011,31.30156],[-105.9288,31.30708],[-105.9602,31.35495],[-106.0043,31.39261],[-106.0806,31.3989],[-106.1,31.41572],[-106.1093,31.42294],[-106.1306,31.4243],[-106.1425,31.4302],[-106.1566,31.43654],[-106.1647,31.4458],[-106.1731,31.45422],[-106.1852,31.45883],[-106.2027,31.46322],[-106.2191,31.47981],[-106.2245,31.50048],[-106.2368,31.51343],[-106.2472,31.54343],[-106.2805,31.56194],[-106.2884,31.58673],[-106.3027,31.6105],[-106.3026,31.6198],[-106.3099,31.6319],[-106.3237,31.64885],[-106.3343,31.66313],[-106.3476,31.69325],[-106.3531,31.69949],[-106.3644,31.70686],[-106.3734,31.71337],[-106.3782,31.72868],[-106.3847,31.7341],[-106.3992,31.74189],[-106.4047,31.74469],[-106.41,31.74782],[-106.4176,31.75181],[-106.4251,31.75338],[-106.4326,31.75425],[-106.437,31.7561],[-106.4446,31.76061],[-106.452,31.76445],[-106.4551,31.76412],[-106.4609,31.76206],[-106.4673,31.7594],[-106.4691,31.75714],[-106.4706,31.7524],[-106.4732,31.75039],[-106.4799,31.7489],[-106.4831,31.74808],[-106.4865,31.74771],[-106.4884,31.74794],[-106.4906,31.74889],[-106.4927,31.75041],[-106.4947,31.75188],[-106.4976,31.75418],[-106.5014,31.75646],[-106.5062,31.76063],[-106.5091,31.76086],[-106.5101,31.76113],[-106.5111,31.76347],[-106.5117,31.76709],[-106.5133,31.77024],[-106.517,31.77132],[-106.5208,31.77375],[-106.5285,31.78157],[-106.5283,31.78371],[-106.6045,31.8264],[-106.6446,31.89312],[-106.6508,32.0008],[-103.0644,32.00051],[-103.0644,36.55543]];
   const GRID = { w: -106.6508, s: 28.53326, nx: 27, ny: 17, step: 0.5 };   // UR-MP's Texas scan tiles
+  const TEXAS_BOX = [-106.7, 25.8, -93.5, 36.6];
+  const DRIVE_HALF = 0.5;
   const MAP_TEAM = 2218201706;
   const TYPES = { 6: 'IT', 7: 'IA', 8: 'IR', 9: 'MRa', 10: 'GE', 11: 'TnA', 12: 'WJ', 13: 'MBO', 14: 'WDD', 15: 'ME', 16: 'MR', 18: 'MP', 19: 'BR', 21: 'MSN', 22: 'PS', 23: 'SL' };
   const TYPE_NAMES = { 19: 'BLOCKED_ROAD', 23: 'MISSING_SPEED_LIMIT' };
@@ -272,25 +274,53 @@
     }
   }
 
+  const polysOf = g => (!g ? [] : g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : []);
+  const inTexasBox = g => polysOf(g).some(rings => rings[0] && rings[0].some(([x, y]) => x >= TEXAS_BOX[0] && x <= TEXAS_BOX[2] && y >= TEXAS_BOX[1] && y <= TEXAS_BOX[3]));
+  const ptInTexasBox = p => p[0] >= TEXAS_BOX[0] && p[0] <= TEXAS_BOX[2] && p[1] >= TEXAS_BOX[1] && p[1] <= TEXAS_BOX[3];
+
   // Returns { published, source: 'phone', rows: [...] }. progress(text) is called as it goes.
   async function scanTexas(progress) {
     const ses = await getJson('/Descartes/app/Session?language=en');
     if (!ses.userName) throw new Error('Not signed in to Waze.');
     const managed = (ses.areas || []).filter(a => a.type === 'managed').map(a => a.geometry);
-    if (!managed.length) throw new Error('Waze did not send your managed area.');
-    const pts = [];
-    const walk = c => (typeof c[0] === 'number' ? pts.push(c) : c.forEach(walk));
-    managed.forEach(g => walk(g.coordinates));
-    const lons = pts.map(p => p[0]), lats = pts.map(p => p[1]);
-    const box = [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
 
-    const tiles = [];
-    for (let y = 0; y < GRID.ny; y++) for (let x = 0; x < GRID.nx; x++) {
-      const w = GRID.w + x * GRID.step, s = GRID.s + y * GRID.step;
-      if (w > box[2] || w + GRID.step < box[0] || s > box[3] || s + GRID.step < box[1]) continue;
-      tiles.push([w, s, w + GRID.step, s + GRID.step].map(n => n.toFixed(5)).join(','));
+    const tileSet = new Set();
+    if (managed.length) {
+      const pts = [];
+      const walk = c => (typeof c[0] === 'number' ? pts.push(c) : c.forEach(walk));
+      managed.forEach(g => walk(g.coordinates));
+      const lons = pts.map(p => p[0]), lats = pts.map(p => p[1]);
+      const box = [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
+      for (let y = 0; y < GRID.ny; y++) for (let x = 0; x < GRID.nx; x++) {
+        const w = GRID.w + x * GRID.step, s = GRID.s + y * GRID.step;
+        if (w > box[2] || w + GRID.step < box[0] || s > box[3] || s + GRID.step < box[1]) continue;
+        tileSet.add([w, s, w + GRID.step, s + GRID.step].map(n => n.toFixed(5)).join(','));
+      }
     }
-    const found = new Map();
+
+    const [tx0, ty0, tx1, ty1] = TEXAS_BOX;
+    const driveTiles = new Map(), step = DRIVE_HALF;
+    for (const ea of ses.areas || []) {
+      if (ea.type !== 'drive') continue;
+      for (const rings of polysOf(ea.geometry)) {
+        if (!rings[0]) continue;
+        let x0 = 180, y0 = 90, x1 = -180, y1 = -90;
+        for (const [x, y] of rings[0]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+        const bx0 = Math.max(x0, tx0), by0 = Math.max(y0, ty0), bx1 = Math.min(x1, tx1), by1 = Math.min(y1, ty1);
+        if (bx0 >= bx1 || by0 >= by1) continue;
+        for (let ix = Math.floor(bx0 / step); ix <= Math.floor((bx1 - 1e-9) / step); ix++) {
+          for (let iy = Math.floor(by0 / step); iy <= Math.floor((by1 - 1e-9) / step); iy++) {
+            const k = `${ix},${iy}`;
+            if (!driveTiles.has(k)) driveTiles.set(k, [Math.max(tx0, ix * step), Math.max(ty0, iy * step), Math.min(tx1, (ix + 1) * step), Math.min(ty1, (iy + 1) * step)].map(n => n.toFixed(4)).join(','));
+          }
+        }
+      }
+    }
+    for (const bbox of driveTiles.values()) tileSet.add(bbox);
+
+    const tiles = [...tileSet];
+    if (!tiles.length) throw new Error('Waze did not send your managed or drive area.');
+    const found = new Map(), driveAreas = new Map();
     let next = 0, done = 0, failed = null;
     await Promise.all([0, 1, 2, 3].map(async () => {
       while (next < tiles.length && !failed) {
@@ -298,6 +328,10 @@
         try {
           const j = await getJson(`/Descartes/app/Features?language=en&mapUpdateRequestFilter=3%2C0&mapComments=false&editableAreas=true&bbox=${bbox}`);
           for (const u of objects(j.mapUpdateRequests)) found.set(u.id, u);
+          for (const a of objects(j.userAreas)) {
+            if (String(a.id || '').endsWith('-managed')) continue;
+            if (inTexasBox(a.geometry)) driveAreas.set(String(a.id || driveAreas.size), a.geometry);
+          }
         } catch (e) { failed = e; }
         progress(`Scanning ${++done}/${tiles.length}`);
       }
@@ -305,9 +339,13 @@
     // A half-finished scan would look like URs were closed, so keep the old list instead
     if (failed) throw new Error(`${failed.message}. Old list kept.`);
 
+    const driveGeoms = [...driveAreas.values()];
     const urs = [...found.values()].filter(u => {
       const p = u.geometry?.coordinates;
-      return p && u.open && !u.resolvedOn && managed.some(g => inGeom(p, g)) && inRing(p, AREA) && !UsBorder.outside(p);
+      if (!p || !u.open || u.resolvedOn || UsBorder.outside(p)) return false;
+      const inManaged = managed.some(g => inGeom(p, g)) && inRing(p, AREA);
+      const inDrive = driveGeoms.some(g => inGeom(p, g)) && ptInTexasBox(p);
+      return inManaged || inDrive;
     });
 
     const sessions = new Map(), users = new Map();
