@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         WME Segment FC Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.24.05
+// @version      2026.12.25.01
 // @description  Highlights Texas segments whose road type differs from TxDOT's functional classification, plus frontage roads (Minor Hwy, routing one type higher), and helps fix them (review a checklist, apply, then save in WME yourself).
 // @author       TxAgBQ
 // @license      MIT
@@ -51,7 +51,7 @@
   'use strict';
   const SCRIPT_ID = 'wme-segment-fc-assist';
   const SCRIPT_NAME = 'WME Segment FC Assist';
-  const VERSION = '2026.12.24.05';
+  const VERSION = '2026.12.25.01';
   const LAYER_NAME = 'FC Assist';
   const HOVER_LAYER = 'FC Assist hover';
   const TX_URL = 'https://services.arcgis.com/KTcxiTD9dsQw4r7Z/ArcGIS/rest/services/TxDOT_Functional_Classification/FeatureServer/0/query';
@@ -899,7 +899,7 @@
     [allBtn, noneBtn, rescanBtn, ui.applyBtn].forEach((b) => { b.type = 'button'; });
     allBtn.addEventListener('click', () => { groups.forEach((g) => { if (!g.locked) g.checked = true; }); renderPanel(); });
     noneBtn.addEventListener('click', () => { groups.forEach((g) => { g.checked = false; }); renderPanel(); });
-    rescanBtn.addEventListener('click', () => { cache = null; wideCache.clear(); notice = ''; schedule(10); });
+    rescanBtn.addEventListener('click', () => { txCache.length = 0; wideCache.clear(); notice = ''; schedule(10); });
     ui.applyBtn.addEventListener('click', applyChecked);
     actions.append(allBtn, noneBtn, rescanBtn, ui.applyBtn);
     const swBox = el('div', 'wsfa-sweep'), swHead = el('div', 'wsfa-swhead', 'Area sweep (remove extra +1, add missing +1)');
@@ -908,7 +908,15 @@
     ui.swStart = el('button', '', 'Start sweep'); ui.swClear = el('button', 'wsfa-primary', 'Review next spot'); ui.swSkip = el('button', '', 'Skip'); ui.swReset = el('button', '', 'Reset');
     [ui.swStart, ui.swClear, ui.swSkip, ui.swReset].forEach((b) => { b.type = 'button'; });
     const swAutoL = el('label', 'wsfa-sub'); ui.swAuto = el('input'); ui.swAuto.type = 'checkbox'; ui.swAuto.checked = !!store.get('swAuto', false);
-    ui.swAuto.addEventListener('change', () => { store.set('swAuto', ui.swAuto.checked); sweepRender(); });
+    ui.swAuto.addEventListener('change', () => {
+      store.set('swAuto', ui.swAuto.checked);
+      if (ui.swAuto.checked && sweep.review) {
+        sweep.review = null;
+        sweep.text = '';
+        sdk.Map.setLayerVisibility({ layerName: LAYER_NAME, visibility: store.get('layer', true) });
+      }
+      sweepRender();
+    });
     swAutoL.append(ui.swAuto, document.createTextNode(' Fix automatically without preview (saves every ' + AUTO_BATCH + ')'));
     ui.swStart.addEventListener('click', () => { if (sweep.running) { sweep.stop = true; sweepSay('Pausing…'); } else sweepRun(); });
     ui.swClear.addEventListener('click', () => {
@@ -1435,7 +1443,7 @@
     if (failed < 0) return;
     const trouble = failed ? failed + ' could not be changed. ' : '';
     if (stopped) sweepSay('Stopped. ' + trouble + sweepTally());
-    else if (todoSize()) { sweep.note = trouble; await sweepReview(); }   // straight on to the next preview
+    else if (todoSize()) { if (ui.swAuto && ui.swAuto.checked) { sweepClear(); return; } sweep.note = trouble; await sweepReview(); }   // straight on to the next spot
     else sweepSay(trouble + 'All done. ' + sweepTally() + ' Save in WME when you are happy.');
   }
   // Saves the current batch. save() settles whether or not it worked, so the unsaved count is what says it did.
