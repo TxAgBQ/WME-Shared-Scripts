@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         WME Segment FC Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.25.03
+// @version      2026.12.26.01
 // @description  Highlights Texas segments whose road type differs from TxDOT's functional classification, plus frontage roads (Minor Hwy, routing one type higher), and helps fix them (review a checklist, apply, then save in WME yourself).
 // @author       TxAgBQ
 // @license      MIT
@@ -51,7 +51,7 @@
   'use strict';
   const SCRIPT_ID = 'wme-segment-fc-assist';
   const SCRIPT_NAME = 'WME Segment FC Assist';
-  const VERSION = '2026.12.25.03';
+  const VERSION = '2026.12.26.01';
   const LAYER_NAME = 'FC Assist';
   const HOVER_LAYER = 'FC Assist hover';
   const TX_URL = 'https://services.arcgis.com/KTcxiTD9dsQw4r7Z/ArcGIS/rest/services/TxDOT_Functional_Classification/FeatureServer/0/query';
@@ -1015,15 +1015,25 @@
     if (!res.ok) throw new Error('could not read your editable area (HTTP ' + res.status + ')');
     return res.json();
   }
-  // Managed areas first (smallest first, so home turf is done before a statewide area). A country manager without one gets all of Texas.
-  // Anyone else gets their editable area around the map centre.
+  // Managed areas first (smallest first, so home turf is done before a statewide area), followed by your drive areas in Texas.
+  // A country manager without a managed area gets all of Texas.
+  const inTexasBox = (rings) => rings[0] && rings[0].some(([x, y]) => x >= TEXAS_BOX[0][0][0] && x <= TEXAS_BOX[0][2][0] && y >= TEXAS_BOX[0][0][1] && y <= TEXAS_BOX[0][2][1]);
   async function sweepFindAreas(center) {
     const info = await sdk.State.getUserInfo();
     const want = new Set(((info && info.managedAreas) || []).map((a) => String(a.id)));
-    const found = new Map();
+    const found = new Map(), drive = new Map();
+    const collectDrive = (j) => {
+      for (const a of (j && j.userAreas && j.userAreas.objects) || []) {
+        const polys = polysOf(a.geometry).filter(inTexasBox);
+        if (!polys.length) continue;
+        const k = a.id != null ? String(a.id) : JSON.stringify(polys[0][0][0]);
+        if (!drive.has(k)) drive.set(k, polys);
+      }
+    };
     if (want.size) {
       for (const [x, y] of [[center.lon, center.lat], ...AREA_PROBES]) {
         const j = await areaFeed(x, y, 0.02);
+        collectDrive(j);
         for (const a of (j.managedAreas && j.managedAreas.objects) || []) {
           if (want.has(String(a.id))) found.set(String(a.id), { name: a.name, polys: polysOf(a.geometry) });
         }
@@ -1032,10 +1042,10 @@
     }
     let areas = [...found.values()].filter((a) => a.polys.length).sort((a, b) => a.polys.reduce((s, r) => s + polySize(r), 0) - b.polys.reduce((s, r) => s + polySize(r), 0));
     if (!areas.length && info && info.isCountryManager) areas = [{ name: 'all of Texas', polys: [TEXAS_BOX] }];
-    if (!areas.length) {
-      const j = await areaFeed(center.lon, center.lat, DRIVE_HALF);
-      const polys = ((j.userAreas && j.userAreas.objects) || []).flatMap((a) => polysOf(a.geometry));
-      if (polys.length) areas = [{ name: 'your editable area near the map centre', polys }];
+    if (!(areas.length === 1 && areas[0].name === 'all of Texas')) {
+      collectDrive(await areaFeed(center.lon, center.lat, DRIVE_HALF));
+      const drivePolys = [...drive.values()].flat();
+      if (drivePolys.length) areas.push({ name: 'your drive area(s) in Texas', polys: drivePolys });
     }
     if (!areas.length) throw new Error('no editable area found for you here. Move the map into your area and press Start sweep again.');
     return areas;
