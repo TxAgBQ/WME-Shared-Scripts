@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         WME Segment FC Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.26.04
+// @version      2026.12.27.01
 // @description  Highlights Texas segments whose road type differs from TxDOT's functional classification, plus frontage roads (Minor Hwy, routing one type higher), and helps fix them (review a checklist, apply, then save in WME yourself).
 // @author       TxAgBQ
 // @license      MIT
@@ -51,7 +51,7 @@
   'use strict';
   const SCRIPT_ID = 'wme-segment-fc-assist';
   const SCRIPT_NAME = 'WME Segment FC Assist';
-  const VERSION = '2026.12.26.04';
+  const VERSION = '2026.12.27.01';
   const LAYER_NAME = 'FC Assist';
   const HOVER_LAYER = 'FC Assist hover';
   const TX_URL = 'https://services.arcgis.com/KTcxiTD9dsQw4r7Z/ArcGIS/rest/services/TxDOT_Functional_Classification/FeatureServer/0/query';
@@ -1208,8 +1208,8 @@
       return { pri, d: Math.hypot((x - center.lon) * kx, y - center.lat), cell: [x, y] };
     }).sort((a, b) => a.pri - b.pri || a.d - b.d).map((c) => c.cell);
   }
-  async function sweepFeatures(bb) {
-    const url = location.origin + '/Descartes/app/Features?language=en&mapComments=false&problemFilter=0&roadTypes=1,2,3,4,6,7,8,17,20,22&bbox=' + bb.map((v) => v.toFixed(5)).join(',');
+  async function sweepFeatures(bb, roadTypes) {
+    const url = location.origin + '/Descartes/app/Features?language=en&mapComments=false&problemFilter=0&roadTypes=' + (roadTypes || '1,2,3,4,6,7,8,17,20,22') + '&bbox=' + bb.map((v) => v.toFixed(5)).join(',');
     for (let attempt = 0; attempt < 2; attempt++) {
       const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 90000);
       try {
@@ -1629,7 +1629,7 @@
       const cutoff = Date.now() - days * 86400000;
       const info = await sdk.State.getUserInfo();
       const myName = String((info && info.userName) || '').toLowerCase();
-      const myId = info && info.id;
+      let myId = (window.W && window.W.loginManager && window.W.loginManager.user && window.W.loginManager.user.id) ?? (info && info.id) ?? null;
       let areas = sweep.areas, cells = sweep.cells;
       if (!cells.length) {
         const center = await sdk.Map.getMapCenter();
@@ -1639,35 +1639,45 @@
         cells = await sweepBuildCells(center);
       }
       const inAreas = (x, y) => !areas.length || areas.some((a) => a.polys.some((rings) => inPoly(rings, x, y)));
+      const bw = SW_CELL_W * 2, bh = SW_CELL_H * 2, bigMap = new Map();
+      for (const [cx, cy] of cells) {
+        const bx = Math.floor((cx + 1e-6) / bw), by = Math.floor((cy + 1e-6) / bh), k = bx + ',' + by;
+        if (!bigMap.has(k)) bigMap.set(k, [+(bx * bw).toFixed(4), +(by * bh).toFixed(4), +((bx + 1) * bw).toFixed(4), +((by + 1) * bh).toFixed(4)]);
+      }
+      const boxes = [...bigMap.values()];
       const cands = new Map();
       let boxIdx = 0, boxDone = 0, boxFailed = 0;
-      ui.histText.textContent = 'Scanning 0 of ' + cells.length + ' boxes…';
-      await Promise.all(Array.from({ length: SW_CONC }, async () => {
-        while (!histRun.stop && boxIdx < cells.length) {
-          const [cx, cy] = cells[boxIdx++];
-          const box = [cx, cy, cx + SW_CELL_W, cy + SW_CELL_H];
-          const j = await sweepFeatures(box);
+      ui.histText.textContent = 'Scanning 0 of ' + boxes.length + ' boxes…';
+      await Promise.all(Array.from({ length: 8 }, async () => {
+        while (!histRun.stop && boxIdx < boxes.length) {
+          const box = boxes[boxIdx++];
+          const j = await sweepFeatures(box, '1,2,3,6,7');
           if (!j || !j.segments || !j.segments.objects) { boxFailed++; }
           else {
+            if (myId == null && j.users && j.users.objects) {
+              const u = j.users.objects.find((x) => myName && String(x.userName || '').toLowerCase() === myName);
+              if (u) myId = u.id;
+            }
             for (const o of j.segments.objects) {
               if (SKIP_TYPES.has(o.roadType) || !o.geometry || !o.geometry.coordinates || o.geometry.coordinates.length < 2) continue;
               if ((o.updatedOn || 0) < cutoff) continue;
+              if (myId != null && o.updatedBy !== myId) continue;
               const m = o.geometry.coordinates[Math.floor(o.geometry.coordinates.length / 2)];
               if (!inBox(m, box) || !inAreas(m[0], m[1])) continue;
               if (!cands.has(o.id)) cands.set(o.id, o.length || 0);
             }
           }
           boxDone++;
-          if (boxDone % 4 === 0 || boxDone === cells.length) {
-            ui.histText.textContent = 'Scanning boxes: ' + boxDone + ' of ' + cells.length + ' (' + cands.size + ' recent segments)…';
+          if (boxDone % 4 === 0 || boxDone === boxes.length) {
+            ui.histText.textContent = 'Scanning boxes: ' + boxDone + ' of ' + boxes.length + ' (' + cands.size + ' of your segments)…';
           }
         }
       }));
-      if (histRun.stop) { ui.histText.textContent = 'Stopped during box scan (' + cands.size + ' recent segments found so far).'; return; }
+      if (histRun.stop) { ui.histText.textContent = 'Stopped during box scan (' + cands.size + ' of your segments found so far).'; return; }
       const list = [...cands.entries()];
       let segIdx = 0, segDone = 0, segFailed = 0, segCount = 0, remCount = 0, addCount = 0, typeCount = 0, totalMeters = 0;
       ui.histText.textContent = 'Checking history: 0 of ' + list.length + '…';
-      await Promise.all(Array.from({ length: 6 }, async () => {
+      await Promise.all(Array.from({ length: 12 }, async () => {
         while (!histRun.stop && segIdx < list.length) {
           const [id, len] = list[segIdx++];
           const j = await fetchSegHistory(id);
