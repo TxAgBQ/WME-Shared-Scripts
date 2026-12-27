@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         WME Segment FC Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.27.01
+// @version      2026.12.27.02
 // @description  Highlights Texas segments whose road type differs from TxDOT's functional classification, plus frontage roads (Minor Hwy, routing one type higher), and helps fix them (review a checklist, apply, then save in WME yourself).
 // @author       TxAgBQ
 // @license      MIT
@@ -51,7 +51,7 @@
   'use strict';
   const SCRIPT_ID = 'wme-segment-fc-assist';
   const SCRIPT_NAME = 'WME Segment FC Assist';
-  const VERSION = '2026.12.27.01';
+  const VERSION = '2026.12.27.02';
   const LAYER_NAME = 'FC Assist';
   const HOVER_LAYER = 'FC Assist hover';
   const TX_URL = 'https://services.arcgis.com/KTcxiTD9dsQw4r7Z/ArcGIS/rest/services/TxDOT_Functional_Classification/FeatureServer/0/query';
@@ -83,6 +83,15 @@
     get(k, d) { try { const v = localStorage.getItem('wsfa_' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('wsfa_' + k, JSON.stringify(v)); } catch (e) { /* ignore */ } },
   };
+  const stats = Object.assign({ removed: 0, added: 0, roadType: 0 }, store.get('stats', {}) || {});
+  function saveStats() {
+    store.set('stats', stats);
+    if (ui.statsText) {
+      const total = stats.removed + stats.added + stats.roadType;
+      ui.statsText.textContent = 'Running total: ' + total.toLocaleString() + ' segment' + (total === 1 ? '' : 's') +
+        (total ? ' (' + stats.removed.toLocaleString() + ' removed +1, ' + stats.added.toLocaleString() + ' added +1, ' + stats.roadType.toLocaleString() + ' road type)' : '');
+    }
+  }
   function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 
   // ---------- TxDOT data ----------
@@ -760,15 +769,21 @@
     }
     if (updates.length) {
       await Promise.all(updates.map(async (upd) => {
-        try { await sdk.DataModel.Segments.updateSegment(upd); fixed++; }
+        try {
+          await sdk.DataModel.Segments.updateSegment(upd); fixed++;
+          if (upd.routingRoadType === 6) stats.added++;
+          if (upd.roadType !== undefined) stats.roadType++;
+        }
         catch (e) { failed++; console.error('[' + SCRIPT_NAME + ']', upd.segmentId, e); }
       }));
     }
     if (overIds.length) {
       const cleared = await clearPlusOneBatch(overIds);
       fixed += cleared.size;
+      stats.removed += cleared.size;
       failed += overIds.length - cleared.size;
     }
+    saveStats();
     applying = false; epoch++;
     notice = 'Changed ' + fixed + ' segment' + (fixed === 1 ? '' : 's') + (skipped ? ', skipped ' + skipped + ' (locked)' : '') + (failed ? ', ' + failed + ' failed' : '') + '. Review and save in WME.';
     groups = groups.filter((g) => !chosen.includes(g));
@@ -961,20 +976,10 @@
     ui.swSkip.addEventListener('click', sweepSkip);
     ui.swReset.addEventListener('click', () => { sweep.review = null; sweep.passed = 0; sweep.cells = []; sweep.idx = 0; sweep.found = new Map(); sweep.add = new Map(); sweep.skipped = 0; sweep.failed = 0; sweep.cleared = 0; sweep.added = 0; sweep.text = ''; store.set('sweep', null); sweepRender(); });
     swActs.append(ui.swStart, ui.swReset, ui.swSkip, ui.swClear);
-    const histBox = el('div', 'wsfa-sweep');
-    const histRow = el('div', 'wsfa-actions');
-    const histLbl = el('span', 'wsfa-sub', 'Days:');
-    histLbl.style.margin = '0';
-    ui.histDays = el('input'); ui.histDays.type = 'number'; ui.histDays.min = '1'; ui.histDays.max = '365'; ui.histDays.value = String(store.get('histDays', 30));
-    ui.histDays.style.cssText = 'width:56px;padding:3px 6px;border:1px solid #dadce0;border-radius:6px;font-size:12px;';
-    ui.histDays.addEventListener('change', () => store.set('histDays', Math.max(1, Math.min(365, parseInt(ui.histDays.value, 10) || 30))));
-    ui.histBtn = el('button', '', 'Count my FC edits'); ui.histBtn.type = 'button';
-    ui.histBtn.addEventListener('click', () => { if (histRun.running) { histRun.stop = true; ui.histText.textContent = 'Stopping…'; } else countMyFcEdits(); });
-    ui.histText = el('div', 'wsfa-sub', 'Counts segments you updated for FC (+1 or road type) in your Texas sweep area.');
-    histRow.append(histLbl, ui.histDays, ui.histBtn);
-    histBox.append(histRow, ui.histText);
-    swBox.append(swHead, ui.swText, swAutoL, swActs);
-    ui.panel.append(ui.notice, ui.summary, ui.list, actions, swBox, histBox);
+    ui.statsText = el('div', 'wsfa-sub');
+    swBox.append(swHead, ui.swText, swAutoL, swActs, ui.statsText);
+    ui.panel.append(ui.notice, ui.summary, ui.list, actions, swBox);
+    saveStats();
     sweepLoad(); sweepRender();
     ui.bar.append(ui.grip, ui.status, ui.minBtn, ui.panel);
     document.body.appendChild(ui.bar);
@@ -1156,7 +1161,12 @@
     }
     return done;
   }
-  function sweepCount(id) { if (sweep.add.has(id)) sweep.added++; else sweep.cleared++; sweepDelete(id); }
+  function sweepCount(id) {
+    if (sweep.add.has(id)) { sweep.added++; stats.added++; }
+    else { sweep.cleared++; stats.removed++; }
+    sweepDelete(id);
+    saveStats();
+  }
   function sweepRender() {
     if (!ui.swText) return;
     ui.swText.textContent = sweepText();
@@ -1603,129 +1613,6 @@
       sweepSay((sweep.stop || minimized ? 'Paused. ' : 'All done. ') + saved + ' saved this run' + (done ? ', ' + done + ' not saved yet (save in WME)' : '') + '. ' + sweepTally());
     } catch (e) { console.error('[' + SCRIPT_NAME + ']', e); sweepSay('Auto-fix stopped: ' + (e && e.message ? e.message : e) + ' (' + saved + ' saved this run.)'); }
     sweep.clearing = false; sweep.auto = false; sweep.suspend = false; sweepRender(); schedule(50);
-  }
-
-  // ---------- recent FC edit counter ----------
-  const histRun = { running: false, stop: false };
-  async function fetchSegHistory(segId) {
-    const url = location.origin + '/Descartes/app/ElementHistory?objectID=' + encodeURIComponent(segId) + '&objectType=segment';
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const res = await fetch(url, { credentials: 'same-origin' });
-        if (res.ok) return await res.json();
-      } catch (e) { /* retry */ }
-      await sleep(300);
-    }
-    return null;
-  }
-  async function countMyFcEdits() {
-    if (histRun.running) return;
-    histRun.running = true; histRun.stop = false;
-    ui.histBtn.textContent = 'Stop';
-    try {
-      const days = Math.max(1, Math.min(365, parseInt(ui.histDays.value, 10) || 30));
-      ui.histDays.value = String(days);
-      store.set('histDays', days);
-      const cutoff = Date.now() - days * 86400000;
-      const info = await sdk.State.getUserInfo();
-      const myName = String((info && info.userName) || '').toLowerCase();
-      let myId = (window.W && window.W.loginManager && window.W.loginManager.user && window.W.loginManager.user.id) ?? (info && info.id) ?? null;
-      let areas = sweep.areas, cells = sweep.cells;
-      if (!cells.length) {
-        const center = await sdk.Map.getMapCenter();
-        ui.histText.textContent = 'Reading your Texas editable area…';
-        areas = await sweepFindAreas(center);
-        ui.histText.textContent = 'Finding map boxes…';
-        cells = await sweepBuildCells(center);
-      }
-      const inAreas = (x, y) => !areas.length || areas.some((a) => a.polys.some((rings) => inPoly(rings, x, y)));
-      const bw = SW_CELL_W * 2, bh = SW_CELL_H * 2, bigMap = new Map();
-      for (const [cx, cy] of cells) {
-        const bx = Math.floor((cx + 1e-6) / bw), by = Math.floor((cy + 1e-6) / bh), k = bx + ',' + by;
-        if (!bigMap.has(k)) bigMap.set(k, [+(bx * bw).toFixed(4), +(by * bh).toFixed(4), +((bx + 1) * bw).toFixed(4), +((by + 1) * bh).toFixed(4)]);
-      }
-      const boxes = [...bigMap.values()];
-      const cands = new Map();
-      let boxIdx = 0, boxDone = 0, boxFailed = 0;
-      ui.histText.textContent = 'Scanning 0 of ' + boxes.length + ' boxes…';
-      await Promise.all(Array.from({ length: 8 }, async () => {
-        while (!histRun.stop && boxIdx < boxes.length) {
-          const box = boxes[boxIdx++];
-          const j = await sweepFeatures(box, '1,2,3,6,7');
-          if (!j || !j.segments || !j.segments.objects) { boxFailed++; }
-          else {
-            if (myId == null && j.users && j.users.objects) {
-              const u = j.users.objects.find((x) => myName && String(x.userName || '').toLowerCase() === myName);
-              if (u) myId = u.id;
-            }
-            for (const o of j.segments.objects) {
-              if (SKIP_TYPES.has(o.roadType) || !o.geometry || !o.geometry.coordinates || o.geometry.coordinates.length < 2) continue;
-              if ((o.updatedOn || 0) < cutoff) continue;
-              if (myId != null && o.updatedBy !== myId) continue;
-              const m = o.geometry.coordinates[Math.floor(o.geometry.coordinates.length / 2)];
-              if (!inBox(m, box) || !inAreas(m[0], m[1])) continue;
-              if (!cands.has(o.id)) cands.set(o.id, o.length || 0);
-            }
-          }
-          boxDone++;
-          if (boxDone % 4 === 0 || boxDone === boxes.length) {
-            ui.histText.textContent = 'Scanning boxes: ' + boxDone + ' of ' + boxes.length + ' (' + cands.size + ' of your segments)…';
-          }
-        }
-      }));
-      if (histRun.stop) { ui.histText.textContent = 'Stopped during box scan (' + cands.size + ' of your segments found so far).'; return; }
-      const list = [...cands.entries()];
-      let segIdx = 0, segDone = 0, segFailed = 0, segCount = 0, remCount = 0, addCount = 0, typeCount = 0, totalMeters = 0;
-      ui.histText.textContent = 'Checking history: 0 of ' + list.length + '…';
-      await Promise.all(Array.from({ length: 12 }, async () => {
-        while (!histRun.stop && segIdx < list.length) {
-          const [id, len] = list[segIdx++];
-          const j = await fetchSegHistory(id);
-          if (!j) { segFailed++; }
-          else {
-            const u = ((j.users && j.users.objects) || []).find((x) => (myId != null && x.id === myId) || (myName && String(x.userName || '').toLowerCase() === myName));
-            if (u) {
-              let didRem = false, didAdd = false, didOtherRoute = false, didType = false;
-              for (const t of (j.transactions && j.transactions.objects) || []) {
-                if (t.userID !== u.id || t.date < cutoff) continue;
-                for (const o of t.objects || []) {
-                  if (String(o.objectID) !== String(id) || !o.oldValue || !o.newValue) continue;
-                  const ov = o.oldValue.routingRoadType ?? null, nv = o.newValue.routingRoadType ?? null;
-                  if (ov !== nv) {
-                    if (nv == null && ov != null) didRem = true;
-                    else if (nv === 6) didAdd = true;
-                    else didOtherRoute = true;
-                  }
-                  const ort = o.oldValue.roadType ?? null, nrt = o.newValue.roadType ?? null;
-                  if (ort !== nrt) didType = true;
-                }
-              }
-              if (didRem || didAdd || didOtherRoute || didType) {
-                segCount++;
-                totalMeters += len;
-                if (didRem) remCount++;
-                if (didAdd) addCount++;
-                if (didType) typeCount++;
-              }
-            }
-          }
-          segDone++;
-          if (segDone % 10 === 0 || segDone === list.length) {
-            ui.histText.textContent = 'Checking history: ' + segDone + ' of ' + list.length + ' (' + segCount + ' FC edits found)…';
-          }
-        }
-      }));
-      const miles = (totalMeters / 1609.344).toFixed(1);
-      const prefix = histRun.stop ? 'Stopped (' + segDone + '/' + list.length + ' checked): ' : 'Last ' + days + ' days: ';
-      const warns = (boxFailed ? ' · ' + boxFailed + ' box(es) failed' : '') + (segFailed ? ' · ' + segFailed + ' segment(s) unreadable' : '');
-      ui.histText.textContent = prefix + segCount.toLocaleString() + ' segments (' + miles + ' mi) — ' + remCount.toLocaleString() + ' removed +1, ' + addCount.toLocaleString() + ' added +1, ' + typeCount.toLocaleString() + ' road type' + warns + '.';
-    } catch (e) {
-      console.error('[' + SCRIPT_NAME + ']', e);
-      ui.histText.textContent = 'Count stopped: ' + (e && e.message ? e.message : e);
-    } finally {
-      histRun.running = false;
-      ui.histBtn.textContent = 'Count my FC edits';
-    }
   }
 
   // ---------- init ----------
