@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         WME Segment FC Assist
 // @namespace    https://greasyfork.org/users/820296-txagbq
-// @version      2026.12.26.03
+// @version      2026.12.26.04
 // @description  Highlights Texas segments whose road type differs from TxDOT's functional classification, plus frontage roads (Minor Hwy, routing one type higher), and helps fix them (review a checklist, apply, then save in WME yourself).
 // @author       TxAgBQ
 // @license      MIT
@@ -51,7 +51,7 @@
   'use strict';
   const SCRIPT_ID = 'wme-segment-fc-assist';
   const SCRIPT_NAME = 'WME Segment FC Assist';
-  const VERSION = '2026.12.26.03';
+  const VERSION = '2026.12.26.04';
   const LAYER_NAME = 'FC Assist';
   const HOVER_LAYER = 'FC Assist hover';
   const TX_URL = 'https://services.arcgis.com/KTcxiTD9dsQw4r7Z/ArcGIS/rest/services/TxDOT_Functional_Classification/FeatureServer/0/query';
@@ -981,8 +981,17 @@
 
     ui.fab = el('div', 'wsfa-fab'); ui.fab.setAttribute('role', 'button'); ui.fab.title = SCRIPT_NAME; ui.fab.innerHTML = iconSvg(22); // static markup only
     ui.fabBadge = el('span', 'wsfa-badge'); ui.fab.appendChild(ui.fabBadge);
-    const stack = document.querySelector('.overlay-buttons-container.top');
-    if (stack) stack.appendChild(ui.fab); else { ui.fab.classList.add('floating'); document.body.appendChild(ui.fab); }
+    const ensureFab = () => {
+      const stack = document.querySelector('.overlay-buttons-container.top');
+      if (stack) {
+        if (ui.fab.parentElement !== stack) { ui.fab.classList.remove('floating'); stack.appendChild(ui.fab); }
+      } else if (!ui.fab.isConnected) {
+        ui.fab.classList.add('floating'); document.body.appendChild(ui.fab);
+      }
+    };
+    ensureFab();
+    new MutationObserver(() => { if (!ui.fab.isConnected || (ui.fab.classList.contains('floating') && document.querySelector('.overlay-buttons-container.top'))) ensureFab(); })
+      .observe(document.body, { childList: true, subtree: true });
 
     const pos = store.get('pos', { left: Math.max(0, window.innerWidth - 420), top: 46 });
     placeBar(pos.left, pos.top);
@@ -1750,13 +1759,24 @@
   window.WmeSegmentFcAssist = Object.freeze({ apiVersion: 1, expectedForGeometry, explain });
 
   async function init() {
-    if (window.SDK_INITIALIZED) await Promise.race([window.SDK_INITIALIZED, sleep(15000)]);
-    sdk = window.getWmeSdk({ scriptId: SCRIPT_ID, scriptName: SCRIPT_NAME, mode: 'async' });
+    if (!document.body) await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));
+    buildUi();
+    setStatus('idle', 'Waiting for WME SDK…');
+    if (window.SDK_INITIALIZED) await Promise.race([window.SDK_INITIALIZED, sleep(20000)]);
+    for (let i = 0; i < 40 && typeof window.getWmeSdk !== 'function'; i++) await sleep(250);
+    if (typeof window.getWmeSdk !== 'function') { setStatus('red', 'WME SDK not found on this page.'); return; }
+    try {
+      sdk = window.getWmeSdk({ scriptId: SCRIPT_ID, scriptName: SCRIPT_NAME, mode: 'async' });
+    } catch (e) {
+      console.error('[' + SCRIPT_NAME + ']', e);
+      setStatus('red', 'Could not start SDK (check for duplicate FC Assist scripts in Tampermonkey).');
+      return;
+    }
     let ready = false;
     for (let i = 0; i < 120 && !ready; i++) { try { ready = await sdk.State.isReady(); } catch (e) { /* not yet */ } if (!ready) await sleep(500); }
-    if (!ready) { console.error('[' + SCRIPT_NAME + '] WME did not become ready'); return; }
+    if (!ready) { console.error('[' + SCRIPT_NAME + '] WME did not become ready'); setStatus('red', 'WME did not become ready.'); return; }
     try { const info = await sdk.State.getUserInfo(); userRank = (info && info.rank) || 0; } catch (e) { userRank = 0; }
-    buildUi();
+    setStatus('idle', 'Zoom to level ' + MIN_ZOOM + ' or closer to compare with TxDOT.');
     setupLayer();
     try { await setupHoverLayer(); } catch (e) { console.error('[' + SCRIPT_NAME + '] hover layer', e); }
     sdk.Events.on({ eventName: 'wme-map-move-end', eventHandler: mapChanged });
